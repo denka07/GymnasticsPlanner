@@ -45,8 +45,9 @@ export type SeededSeason = {
 
 /**
  * A group owned by the coach with one season of `weekCount` weeks starting
- * at ISO week `start`, training slots on the given weekdays (17:00–18:30,
- * "E2E-hallen") and the given stored sessions.
+ * at ISO week `start`, training slots on the given weekdays (17:00–18:30
+ * unless `time` is given, location "E2E-hallen", hall `hallId` if given) and
+ * the given stored sessions, which get the same times and hall.
  */
 export async function seedSeason({
   prefix,
@@ -55,8 +56,15 @@ export async function seedSeason({
   weekdays = [1, 3],
   sessions = [],
   events = [],
+  groupSuffix = "Trupp",
+  time = { start: "17:00", end: "18:30" },
+  hallId = null,
 }: {
   prefix: string;
+  /** The group is named "<prefix> <groupSuffix>"; give another to seed two groups. */
+  groupSuffix?: string;
+  time?: { start: string; end: string };
+  hallId?: string | null;
   start?: { year: number; week: number };
   weekCount?: number;
   weekdays?: number[];
@@ -72,7 +80,7 @@ export async function seedSeason({
   const weeks = Array.from({ length: weekCount }, (_, i) => addWeeks(firstWeek, i));
   const groupId = crypto.randomUUID();
   const seasonId = crypto.randomUUID();
-  const groupName = `${prefix} Trupp`;
+  const groupName = `${prefix} ${groupSuffix}`;
   const seasonName = `${prefix} Säsong`;
   const slotIds: Record<number, string> = {};
   for (const weekday of weekdays) {
@@ -89,9 +97,10 @@ export async function seedSeason({
       id: sessionId,
       seasonId,
       date: weekdayDate(weeks[s.week], s.weekday),
-      startTime: "17:00",
-      endTime: "18:30",
+      startTime: time.start,
+      endTime: time.end,
       location: "E2E-hallen",
+      hallId,
       trainingSlotId: slotIds[s.weekday],
       noteAfter: s.noteAfter ?? null,
       isCancelled: s.isCancelled ?? false,
@@ -136,9 +145,10 @@ export async function seedSeason({
         id: slotIds[weekday],
         seasonId,
         weekday,
-        startTime: "17:00",
-        endTime: "18:30",
+        startTime: time.start,
+        endTime: time.end,
         location: "E2E-hallen",
+        hallId,
       })),
     ),
     ...(events.length
