@@ -284,9 +284,17 @@ export function SessionColumn({
             open={copyOpen}
             onOpenChange={setCopyOpen}
             targetName={name}
-            targetDate={data.date}
+            target={{
+              sessionId,
+              seasonId,
+              date: data.date,
+              startTime: data.startTime,
+              endTime: data.endTime,
+              hallId: data.hallId,
+            }}
             targetHasContent={hasContent || data.planCount > 0}
-            sources={copySources.filter((s) => s.id !== sessionId)}
+            sources={copySources}
+            halls={halls}
             copy={async (sourceId) => {
               // Let a save in flight finish first, so it cannot overwrite the copy.
               await store.settle();

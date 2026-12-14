@@ -207,6 +207,8 @@ A week shows one session per training slot. Until a slot's session for a week is
 
 The focus for a session's week is not stored on the session. It is computed from the focus allocations for that week and shown while planning.
 
+A session's content (its parts, activities, drawn plans and attachments) can be copied from another session with content that the user can view, into a session they can edit. Groups that train one after another in the same hall can then keep the same stations standing. The week page offers, in this order: sessions on the same day in the same hall, nearest in time first (groups the user coaches or helps); the rest of the session's own season; and sessions of other seasons the user can open, other groups' included, dated up to four weeks before or after the week. The first of these is chosen at first; without one, the same weekday one week earlier in the season. Each source shows its group (when not the season's own), time, hall and number of parts. When the chosen source has drawings and another hall than the session (or the session has none), the user is told that the drawings were made for that hall, since their items keep their positions.
+
 ### Session part
 
 An ordered entry in a session's agenda.

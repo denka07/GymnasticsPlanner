@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, desc, eq, gte, inArray, lte, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, notInArray, or, sql } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { ZodError } from "zod";
 
@@ -17,6 +17,7 @@ import {
   seasons,
   seasonWeeks,
   sessionParts,
+  sessionPlans,
   sessions,
   stationExercises,
   stations,
@@ -27,18 +28,21 @@ import {
   type Season,
   type Session,
   type TrainingSlot,
+  type User,
 } from "@/db/schema";
 import {
   allVisible,
   canEdit,
+  getAccessibleGroups,
   getSeasonAccess,
   requireSeasonAccess,
   requireSessionAccess,
   visibleTo,
   type AccessLevel,
 } from "@/lib/access";
-import { isUuid } from "@/lib/access/levels";
+import { canOpenSession, isUuid } from "@/lib/access/levels";
 import { requireUser } from "@/lib/auth";
+import { otherSeasonWindow, type CopySource } from "@/lib/copy-sources";
 import { byName, canEditLink } from "@/lib/library";
 import type { LinkedItem, LoadedPart } from "@/lib/outline";
 import { copyMapping } from "@/lib/session-plans";
@@ -104,15 +108,6 @@ export type WeekFocus = {
   items: { id: string; name: string; level: FocusLevel }[];
 };
 
-/** A session of the season that has content, for "Kopiera från pass…". */
-export type CopySource = {
-  id: string;
-  date: string;
-  startTime: string | null;
-  location: string | null;
-  partCount: number;
-};
-
 /** Everything the week page shows; keep its loading in this one function. */
 export type WeekPlan = {
   access: AccessLevel;
@@ -129,7 +124,11 @@ export type WeekPlan = {
   focus: WeekFocus[];
   trainingSlots: TrainingSlot[];
   sessions: WeekEntry<StoredSession>[];
-  /** Sessions of the season with at least one part, newest first. */
+  /**
+   * Sessions with at least one part to copy from, newest first: all of the
+   * season's, and those of other seasons the user can open near this week
+   * (see src/lib/copy-sources.ts). Empty without edit access.
+   */
   copySources: CopySource[];
   /** For linking activities; null without edit access. */
   library: ActivityLibrary | null;
@@ -147,11 +146,58 @@ function isSeasonWeek(season: Pick<Season, "firstWeek" | "lastWeek">, weekStart:
 }
 
 /**
+ * The sessions with content that "Kopiera från pass …" offers on a week page,
+ * newest first: every one in the season, and those in other seasons the user
+ * can open (other groups' included, and sessions shared on their own) within
+ * the window around the week. Copying checks access to the source again.
+ */
+async function loadCopySources(user: User, seasonId: string, weekStart: string): Promise<CopySource[]> {
+  const accessible = await getAccessibleGroups(user.id);
+  const scopes = new Map(accessible.map((a) => [a.group.id, a.scope]));
+  const groupIds = [...scopes.keys()].filter(isUuid);
+  if (groupIds.length === 0) {
+    return [];
+  }
+  const { from, to } = otherSeasonWindow(weekStart);
+  const rows = await getDb()
+    .select({
+      id: sessions.id,
+      seasonId: sessions.seasonId,
+      groupId: seasons.groupId,
+      groupName: groups.name,
+      seasonName: seasons.name,
+      date: sessions.date,
+      startTime: sessions.startTime,
+      endTime: sessions.endTime,
+      location: sessions.location,
+      hallId: sessions.hallId,
+      partCount: sql<number>`count(${sessionParts.id})::int`,
+      planCount: sql<number>`(select count(*)::int from ${sessionPlans} where ${sessionPlans.sessionId} = ${sessions.id})`,
+    })
+    .from(sessions)
+    .innerJoin(seasons, eq(seasons.id, sessions.seasonId))
+    .innerJoin(groups, eq(groups.id, seasons.groupId))
+    .innerJoin(sessionParts, eq(sessionParts.sessionId, sessions.id))
+    .where(
+      and(
+        inArray(seasons.groupId, groupIds),
+        or(eq(sessions.seasonId, seasonId), and(gte(sessions.date, from), lte(sessions.date, to))),
+      ),
+    )
+    .groupBy(sessions.id, seasons.id, groups.id)
+    .orderBy(desc(sessions.date), desc(sessions.startTime));
+  return rows.flatMap(({ groupId, ...source }) => {
+    const scope = scopes.get(groupId);
+    return scope && canOpenSession(scope, source.seasonId, source.id) ? [source] : [];
+  });
+}
+
+/**
  * Loads one week of a season. Calls notFound() without view access, or when
  * `weekStart` is not a Monday within the season.
  */
 export async function getWeekPlan(seasonId: string, weekStart: string): Promise<WeekPlan> {
-  const { access } = await requireSeasonAccess(seasonId, "view");
+  const { user, access } = await requireSeasonAccess(seasonId, "view");
   const db = getDb();
   const [row] = await db
     .select({ season: seasons, group: { id: groups.id, name: groups.name } })
@@ -210,19 +256,7 @@ export async function getWeekPlan(seasonId: string, weekStart: string): Promise<
       .where(
         and(eq(sessions.seasonId, seasonId), gte(sessions.date, weekStart), lte(sessions.date, sunday)),
       ),
-    db
-      .select({
-        id: sessions.id,
-        date: sessions.date,
-        startTime: sessions.startTime,
-        location: sessions.location,
-        partCount: sql<number>`count(${sessionParts.id})::int`,
-      })
-      .from(sessions)
-      .innerJoin(sessionParts, eq(sessionParts.sessionId, sessions.id))
-      .where(eq(sessions.seasonId, seasonId))
-      .groupBy(sessions.id)
-      .orderBy(desc(sessions.date), desc(sessions.startTime)),
+    canEdit(access) ? loadCopySources(user, seasonId, weekStart) : Promise.resolve([]),
   ]);
 
   const sessionIds = sessionRows.map((s) => s.id);
