@@ -2,9 +2,10 @@ import type { Page } from "@playwright/test";
 
 import { weekdayDate } from "../src/lib/weeks";
 
+import { db, schema } from "./support/db";
 import { expect, hydrated, openWith, test } from "./support/fixtures";
 import { sessionName, weekNumber } from "./support/names";
-import { seedSeason } from "./support/seed";
+import { seedHall, seedSeason } from "./support/seed";
 
 /** A session's column on the week page. */
 function column(page: Page, name: string) {
@@ -112,5 +113,75 @@ test.describe("Planning a session", () => {
     await expect(after.getByRole("spinbutton", { name: "Längd i minuter för Tumbling" })).toHaveValue("40");
     await expect(after.getByRole("textbox", { name: "Rad under Tumbling" })).toHaveText(["Rondat", "Flickis"]);
     await expect(after.getByText("Gammal del")).toHaveCount(0);
+  });
+
+  test("copy from the group before in the same hall, offered first, and from other groups", async ({
+    coach: page,
+    prefix,
+  }) => {
+    const hallId = await seedHall(`${prefix} C-salen`);
+    const otherHallId = await seedHall(`${prefix} AB-hallen`);
+    // Group A trains 17:00–18:30 in the hall, group B right after it; group C
+    // in another hall the week before.
+    const before = await seedSeason({
+      prefix,
+      groupSuffix: "Trupp A",
+      weekdays: [1],
+      hallId,
+      sessions: [{ weekday: 1, week: 1, parts: [{ title: "Trampett", activities: ["Bakvänd trampett"] }] }],
+    });
+    const elsewhere = await seedSeason({
+      prefix,
+      groupSuffix: "Trupp C",
+      weekdays: [3],
+      hallId: otherHallId,
+      sessions: [{ weekday: 3, week: 0, parts: [{ title: "Styrka" }] }],
+    });
+    await db().insert(schema.sessionPlans).values({ sessionId: elsewhere.sessionIds[0], isMain: true });
+    const season = await seedSeason({
+      prefix,
+      groupSuffix: "Trupp B",
+      weekdays: [1],
+      hallId,
+      time: { start: "18:30", end: "20:00" },
+    });
+    const monday = season.weeks[1];
+    const targetName = sessionName(monday);
+    await page.goto(`/seasons/${season.seasonId}/weeks/${monday}`);
+
+    const col = column(page, targetName);
+    await expect(col.getByText("Inte planerat än")).toBeVisible();
+    const menu = page.getByRole("menu");
+    await openWith(col.getByRole("button", { name: `Åtgärder för passet ${targetName}` }), menu);
+    await menu.getByRole("menuitem", { name: "Kopiera från pass …" }).click();
+
+    const dialog = page.getByRole("dialog", { name: `Kopiera till ${targetName}` });
+    const sameHall = dialog.getByRole("group", { name: "Samma hall samma dag" });
+    const neighbour = sameHall.getByRole("radio", {
+      name: new RegExp(`^${before.groupName}: ${sessionName(monday)}, vecka ${weekNumber(monday)}`),
+    });
+    await expect(neighbour).toBeChecked();
+    await expect(sameHall.getByText(`${before.seasonName} · 17:00–18:30 · ${prefix} C-salen · 1 del`)).toBeVisible();
+    // Group C's session has a drawing made for another hall, so choosing it warns.
+    const wednesday = weekdayDate(elsewhere.weeks[0], 3);
+    await dialog
+      .getByRole("group", { name: /^Andra grupper och säsonger/ })
+      .getByRole("radio", { name: new RegExp(`^${elsewhere.groupName}: ${sessionName(wednesday)}`) })
+      .check();
+    await expect(dialog.getByRole("note")).toHaveText(
+      `Ritningarna i det passet är gjorda för ${prefix} AB-hallen, men det här passet är i ${prefix} C-salen. Sakerna hamnar på samma ställen och kan behöva flyttas.`,
+    );
+    await neighbour.check();
+    await expect(dialog.getByRole("note")).toHaveCount(0);
+
+    // The placeholder is empty, so the copy does not ask first.
+    await dialog.getByRole("button", { name: "Kopiera" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(col.getByRole("textbox", { name: "Del 1" })).toHaveValue("Trampett");
+
+    await page.reload();
+    const after = column(page, targetName);
+    await expect(after.getByRole("textbox", { name: "Del 1" })).toHaveValue("Trampett");
+    await expect(after.getByRole("textbox", { name: "Rad under Trampett" })).toHaveValue("Bakvänd trampett");
   });
 });
