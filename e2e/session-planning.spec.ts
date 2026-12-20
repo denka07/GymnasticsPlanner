@@ -1,11 +1,12 @@
 import type { Page } from "@playwright/test";
+import { eq } from "drizzle-orm";
 
 import { weekdayDate } from "../src/lib/weeks";
 
 import { db, schema } from "./support/db";
 import { expect, hydrated, openWith, test } from "./support/fixtures";
 import { sessionName, weekNumber } from "./support/names";
-import { seedHall, seedSeason } from "./support/seed";
+import { seedExercise, seedGroupShare, seedHall, seedSeason, seedStation } from "./support/seed";
 
 /** A session's column on the week page. */
 function column(page: Page, name: string) {
@@ -183,5 +184,77 @@ test.describe("Planning a session", () => {
     const after = column(page, targetName);
     await expect(after.getByRole("textbox", { name: "Del 1" })).toHaveValue("Trampett");
     await expect(after.getByRole("textbox", { name: "Rad under Trampett" })).toHaveValue("Bakvänd trampett");
+  });
+
+  test("copying from a shared group turns links to its owner's personal items into text", async ({
+    coach: page,
+    prefix,
+  }) => {
+    // The help coach's group, shared with the coach, links the help coach's
+    // own station and exercise, and places the station in a drawing.
+    const exerciseId = await seedExercise("helper", `${prefix} Pikerad volt`);
+    const stationId = await seedStation("helper", `${prefix} Bakvänd trampett`, [exerciseId]);
+    const shared = await seedSeason({
+      prefix,
+      owner: "helper",
+      groupSuffix: "Hjälptrupp",
+      weekdays: [1],
+      sessions: [
+        {
+          weekday: 1,
+          week: 0,
+          parts: [{ title: "Trampett", activities: [{ text: "filma", stationId, exerciseIds: [exerciseId] }] }],
+        },
+      ],
+    });
+    await seedGroupShare(shared.groupId, "coach", "view");
+    const planId = crypto.randomUUID();
+    await db().insert(schema.sessionPlans).values({ id: planId, sessionId: shared.sessionIds[0], isMain: true });
+    await db()
+      .insert(schema.planItems)
+      .values({ id: crypto.randomUUID(), planId, kind: "station", stationId, xCm: 500, yCm: 500, layer: 0 });
+
+    const season = await seedSeason({ prefix, weekdays: [3] });
+    const target = weekdayDate(season.weeks[0], 3);
+    const targetName = sessionName(target);
+    await page.goto(`/seasons/${season.seasonId}/weeks/${season.weeks[0]}`);
+    const col = column(page, targetName);
+    const menu = page.getByRole("menu");
+    await openWith(col.getByRole("button", { name: `Åtgärder för passet ${targetName}` }), menu);
+    await menu.getByRole("menuitem", { name: "Kopiera från pass …" }).click();
+    const dialog = page.getByRole("dialog", { name: `Kopiera till ${targetName}` });
+    await dialog
+      .getByRole("radio", { name: new RegExp(`^${shared.groupName}: ${sessionName(weekdayDate(shared.weeks[0], 1))}`) })
+      .check();
+    await dialog.getByRole("button", { name: "Kopiera" }).click();
+    await expect(dialog).toBeHidden();
+
+    // The names stay in the text; the links do not.
+    const line = col.getByRole("textbox", { name: "Rad under Trampett" });
+    await expect(line).toHaveValue(`${prefix} Bakvänd trampett, ${prefix} Pikerad volt: filma`);
+    const [stored] = await db()
+      .select({ id: schema.sessions.id })
+      .from(schema.sessions)
+      .where(eq(schema.sessions.seasonId, season.seasonId));
+    const activityRows = await db()
+      .select({ id: schema.activities.id, stationId: schema.activities.stationId })
+      .from(schema.activities)
+      .innerJoin(schema.sessionParts, eq(schema.sessionParts.id, schema.activities.sessionPartId))
+      .where(eq(schema.sessionParts.sessionId, stored.id));
+    expect(activityRows).toHaveLength(1);
+    expect(activityRows[0].stationId).toBeNull();
+    const links = await db()
+      .select()
+      .from(schema.activityExercises)
+      .where(eq(schema.activityExercises.activityId, activityRows[0].id));
+    expect(links).toHaveLength(0);
+
+    // The placed station is an adapted copy in the drawing, without the station.
+    const placed = await db()
+      .select({ stationId: schema.planItems.stationId, isAdapted: schema.planItems.isAdapted, name: schema.planItems.stationName })
+      .from(schema.planItems)
+      .innerJoin(schema.sessionPlans, eq(schema.sessionPlans.id, schema.planItems.planId))
+      .where(eq(schema.sessionPlans.sessionId, stored.id));
+    expect(placed).toEqual([{ stationId: null, isAdapted: true, name: `${prefix} Bakvänd trampett` }]);
   });
 });

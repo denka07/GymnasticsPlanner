@@ -45,7 +45,7 @@ The main flows have Playwright tests in `e2e/`, one spec file per flow:
 | Spec | Covers |
 |---|---|
 | `season-plan.spec.ts` | Creating a group and a season with a training day, disciplines and focus items; painting the grid by click, drag and keyboard; a break week clearing its column; kept after a reload |
-| `session-planning.spec.ts` | Typing parts and activities in the week page's outline editor, durations and clock times; copying another session's content, and copying from another group's session right before in the same hall, which is offered first |
+| `session-planning.spec.ts` | Typing parts and activities in the week page's outline editor, durations and clock times; copying another session's content, and copying from another group's session right before in the same hall, which is offered first; copying from a shared group, where links to its owner's personal items become text and adapted copies |
 | `session-page.spec.ts` | The session page at phone size: ticks and progress, resetting ticks, the note after the session, expanding a linked activity |
 | `attachments.spec.ts` | Uploading a photo and a PDF to a session card, a fake photo refused, opening them from the session page and their headers, 404 for someone without access, deleting one and its stored file. Skipped without `BLOB_READ_WRITE_TOKEN` |
 | `session-timer.spec.ts` | The part timer at phone size, with Playwright's clock: a countdown with "+1 min" kept across a reload, the red full-screen alert (focused) and "Bocka av", closing it with "Stäng" and Escape; a timer by the plan, replacing a running timer, stopping, a planned end that has passed |

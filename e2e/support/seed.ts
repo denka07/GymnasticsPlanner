@@ -1,6 +1,8 @@
+import { eq } from "drizzle-orm";
+
 import { addWeeks, mondayOfIsoWeek, weekdayDate } from "../../src/lib/weeks";
 
-import { db, devUserId, schema } from "./db";
+import { db, devEmail, devUserId, schema } from "./db";
 
 /**
  * Small set-up helpers that write test data straight into the database, for
@@ -59,8 +61,11 @@ export async function seedSeason({
   groupSuffix = "Trupp",
   time = { start: "17:00", end: "18:30" },
   hallId = null,
+  owner = "coach",
 }: {
   prefix: string;
+  /** The test user who owns the group. */
+  owner?: "coach" | "helper";
   /** The group is named "<prefix> <groupSuffix>"; give another to seed two groups. */
   groupSuffix?: string;
   time?: { start: string; end: string };
@@ -75,7 +80,7 @@ export async function seedSeason({
     throw new Error("Seeded names must start with the E2E prefix.");
   }
   const d = db();
-  const ownerId = await devUserId("coach");
+  const ownerId = await devUserId(owner);
   const firstWeek = mondayOfIsoWeek(start.year, start.week);
   const weeks = Array.from({ length: weekCount }, (_, i) => addWeeks(firstWeek, i));
   const groupId = crypto.randomUUID();
@@ -181,6 +186,21 @@ export async function seedSeason({
     sessionIds: sessionRows.map((s) => s.id!),
     slotIds,
   };
+}
+
+/** Shares a whole group with a test user; its owner made the share. */
+export async function seedGroupShare(
+  groupId: string,
+  user: "coach" | "helper",
+  level: "view" | "edit",
+): Promise<void> {
+  const [group] = await db()
+    .select({ ownerId: schema.groups.ownerId })
+    .from(schema.groups)
+    .where(eq(schema.groups.id, groupId));
+  await db()
+    .insert(schema.shares)
+    .values({ email: devEmail(user), userId: await devUserId(user), groupId, level, createdBy: group.ownerId });
 }
 
 /** A personal exercise of the given test user. */
