@@ -13,6 +13,7 @@ In scope:
 - A library of reusable exercises and stations.
 - Global library content maintained by administrators, with coaches able to submit their own for review.
 - Sharing groups, seasons and sessions with other users (help coaches).
+- Organizations (clubs) that several coaches belong to, with groups in them (see [Organizations](#organizations)).
 - An optional free-text note on each session about how it went.
 - Drawn plans: halls, station layouts and session plans drawn to scale (see [Drawn plans](#drawn-plans)).
 
@@ -24,7 +25,13 @@ Out of scope:
 
 ```mermaid
 erDiagram
-    USER ||--o{ GROUP : owns
+    USER |o--o{ GROUP : "owns or coaches"
+    USER ||--o{ MEMBERSHIP : has
+    ORGANIZATION ||--o{ MEMBERSHIP : has
+    ORGANIZATION |o--o{ GROUP : has
+    ORGANIZATION ||--o{ ORGANIZATION_SEASON : has
+    ORGANIZATION ||--o{ ORGANIZATION_EVENT : has
+    ORGANIZATION_SEASON |o--o{ SEASON : "linked to"
     USER ||--o{ SHARE : receives
     USER |o--o{ EXERCISE : "owns (personal)"
     USER |o--o{ STATION : "owns (personal)"
@@ -88,17 +95,105 @@ Gives another user access to a group, a season or a session.
 
 A person has at most one share per resource; sharing again changes its level.
 
-The owner shares by typing the email address. The person need not have signed in yet: the share then waits, without a user, and starts working the first time someone signs in with that address. No email is sent.
+The owner (for a group in an organization: its coach and the organization's admins) shares by typing the email address. The person need not have signed in yet: the share then waits, without a user, and starts working the first time someone signs in with that address. No email is sent.
 
 Rules:
 
-- Every group has one owner, the user who created it. Seasons and sessions belong to the group and so have the same owner.
-- Only the owner can share, change or remove shares, delete groups, seasons and the shares on them, and copy seasons.
+- Every personal group has one owner, the user who created it. A group in an organization has instead a coach and the organization's admins (see [Groups in an organization](#groups-in-an-organization)). Seasons and sessions belong to the group and so have the same owner.
+- Only the owner (for a group in an organization: its coach and the organization's admins) can share, change or remove shares, delete groups, seasons and the shares on them, and copy seasons.
+- A group in an organization, and its seasons and sessions, can only be shared with members of that organization, including invited people who have not signed in yet.
 - Access is inherited downwards. Sharing a group gives access to all its seasons and sessions. Sharing a season gives access to all its sessions. Sharing a session gives access to that session only. When several shares apply, the highest level wins.
 - Someone with only some seasons of a group, or only some sessions of a season, sees the group with just those seasons or sessions in it and can open nothing else in it.
 - View access is read-only, with one exception: on the session page anyone who can view the session can tick parts off, reset the ticks and write the note after the session. Everything else (the season plan, its structure, sessions, their outlines and times, cancelling, copying) needs edit access.
 - Someone with edit access to a session can link their own personal exercises and stations into it. Links to items the editor cannot see in the library stay when they edit the session. Copying a session's content keeps links to another user's personal items only in that user's own groups (see Session).
 - Someone with access to a session can read the personal exercises and stations it links to, even though they belong to another user. They cannot edit them or open them in the library. Global library content is readable by everyone.
+
+## Organizations
+
+### Organization
+
+An organization (förening in the interface) is a club that several coaches belong to. It is modelled on GitHub organizations: a group is to an organization what a repository is to a GitHub organization.
+
+- Name (example: Gymnastikföreningen Volt)
+- Created by (user) and when
+
+Any user can create an organization and becomes its first member, with both roles.
+
+### Membership
+
+Makes a person a member of an organization.
+
+- Organization
+- The invited email address (matched without regard to case, as for shares)
+- The user, once known
+- Roles: coach, admin, or both (at least one)
+- Invited by (user) and when
+
+A person has at most one membership per organization and can be a member of several organizations. Admins invite by typing an email address; the membership waits, without a user, and starts working the first time someone signs in with that address. No email is sent.
+
+Rules:
+
+- Admin (organization admin; unrelated to the system administrator who maintains the library): renames and deletes the organization; invites, removes and changes the roles of members; manages organization seasons and organization events; links groups' seasons to organization seasons; removes groups from the organization; changes a group's coach. An admin has owner rights on every group of the organization and everything in it.
+- Coach: creates groups in the organization and moves their own personal groups into it.
+- Every member, whatever their role, sees the organization, its members, its seasons and its events, and can receive shares on its groups.
+- An organization always has at least one admin: the last admin cannot leave, be removed or lose the admin role. Only admins who have signed in count; an invited admin who has not signed in yet does not.
+- A member can leave an organization themselves.
+- When a member leaves or is removed, the groups they coach stay in the organization without a coach, and every share they had received on the organization's groups is deleted. Removing an invitation that is still waiting deletes the shares waiting for that address on the organization's groups.
+
+### Groups in an organization
+
+A group is either personal (it has an owner, as before) or belongs to an organization.
+
+- A group created inside an organization belongs to it. Its creator, who must be a coach there, becomes the group's coach.
+- The group's coach has the rights the owner of a personal group has (sharing, deleting, copying). So does every admin of the organization.
+- An admin can make another member with the coach role the group's coach. A group whose coach has left has none until an admin picks one; meanwhile the admins manage it.
+- A group of an organization can only be shared with members of that organization (including invited people who have not signed in yet).
+- The owner of a personal group who is a coach in an organization can move the group into it. Shares on the group, its seasons and sessions to people who are not members are listed first and deleted when the owner confirms. The owner becomes the group's coach.
+- Only admins remove a group from the organization. They choose to delete it or to give it to its coach as a personal group (only when it has a coach). Given away, its seasons are unlinked from the organization seasons and keep their weeks as their own.
+- Deleting an organization asks, per group, whether to delete it or give it to its coach. Organization seasons and organization events are deleted; the groups' seasons are unlinked and keep their weeks.
+
+Help coaches receive shares as before; in an organization they must first be invited as members (as coach).
+
+### Organization season
+
+A term the whole organization plans for.
+
+- Organization
+- Name (example: 2026 HT)
+- First and last week
+
+### Season (additions)
+
+- Organization season (optional; only for a group of the same organization; at most one season per group and organization season)
+- First and last week become optional for a linked season: when empty, the season inherits them from its organization season. A season that is not linked always has its own.
+
+The effective weeks of a season are its own, or else its organization season's. Everything that uses a season's weeks uses the effective weeks.
+
+Rules:
+
+- An admin adds groups to an organization season. For each group they either link an existing season of the group that is not linked yet, or create a new one. Suggestions are prefilled: an unlinked season of the group whose weeks overlap the organization season's most (ties: the name that matches) is suggested for linking; a group without one gets a new season.
+- A new season gets the organization season's name and inherits its weeks. It is created as a copy of the group's latest season (training slots, disciplines and focus items), or empty when the group has none.
+- Linking an existing season keeps its name. Its own weeks are kept when they differ from the organization season's, and cleared (so they are inherited) when they are the same.
+- The group's coach (or an admin) can give a linked season its own weeks, or clear them to inherit again.
+- Changing an organization season's weeks changes the effective weeks of the seasons that inherit them. A season that inherits and has data outside the new weeks (focus allocations, week notes or breaks, stored sessions, events) gets its own weeks instead: the smallest range that covers both the new weeks and all its data. The admin is told how many seasons this happened to.
+- Deleting an organization season unlinks its seasons; each keeps its effective weeks as its own. No group season is deleted.
+
+### Organization event
+
+A dated activity for the whole organization.
+
+- Organization
+- Name, type, start and end date, description (as Event)
+
+Rules:
+
+- Only admins create, edit and delete organization events.
+- An organization event is shown wherever a season's own events are shown (the week page, the season plan and the start page), for every season of every group of the organization whose weeks it overlaps, marked as the organization's.
+- Everyone who can open such a season sees it, help coaches with a share included. It can be edited only by admins, from the organization.
+
+### Delivery
+
+Organizations are built in three steps: first organizations, memberships, groups in organizations and the sharing limit; then organization seasons, linking group seasons and inherited weeks; then organization events in the groups' week views. Until organization seasons exist, removing a group from an organization or deleting an organization has no seasons to unlink.
 
 ## Season level
 
@@ -107,7 +202,8 @@ Rules:
 A team that is coached.
 
 - Name (example: Trupp 5)
-- Owner (user)
+- Owner (user; personal groups only), or
+- Organization, and its coach (user; optional; see [Groups in an organization](#groups-in-an-organization))
 
 ### Season
 
@@ -472,7 +568,7 @@ Rules:
 ## Decisions
 
 - Only a session part has a done flag. All activities of a part happen at the same time (a circuit of stations), so activities are not ticked off one by one.
-- Shares have two access levels, view and edit. Only the owner can share, delete and copy.
+- Shares have two access levels, view and edit. Only the owner (for a group in an organization: its coach and the organization's admins) can share, delete and copy.
 - A share is made out to an email address and may wait until that person first signs in. Nothing is sent to them.
 - Viewers may tick parts off and write the note after a session. These are what a help coach in the hall needs; everything else stays with edit access.
 - A help coach with access to only one session edits it on its own page, without the season plan.
@@ -502,3 +598,9 @@ Rules:
 - Printing follows view access: anyone who can see a session's plans can print them, one plan per page, or save one as an image.
 - Attachments belong to a whole session, not to a part or an activity. Only photos and PDFs up to 10 MB are accepted; no video. The type is checked against the file's first bytes, not its name.
 - Copying a session's content adds its attachments to the target's own instead of replacing them, so files uploaded to the target are never lost by a copy.
+- Organizations are modelled on GitHub organizations: a group belongs either to one user or to one organization, like a repository.
+- An organization has two roles, coach and admin, that a member can hold together. Organization admins are unrelated to system administrators.
+- Membership does not give access to other coaches' groups. Groups stay private to their coach, the organization's admins and those they are shared with; sharing stays inside the organization.
+- When a coach leaves, their groups stay with the organization.
+- Organization seasons are week-based like seasons. A group season inherits its weeks unless it has its own, and gets its own instead of losing data when the organization season shrinks.
+- Linking existing seasons to an organization season is manual, with prefilled suggestions.
