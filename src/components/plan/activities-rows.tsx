@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { EventType } from "@/db/schema";
 import { layoutEventRows, truncateLabel, visibleLabelChars } from "@/lib/events";
+import type { OrganizationRef } from "@/lib/organization-events";
 import { cn } from "@/lib/utils";
 
 import { EventDialog } from "./event-dialog";
@@ -19,6 +20,8 @@ export type ActivityEvent = {
   type: EventType;
   startDate: string;
   endDate: string;
+  /** Set for an organization event: shown read-only, marked as the organization's. */
+  organization: OrganizationRef | null;
 };
 
 const TYPE_CLASS: Record<EventType, string> = {
@@ -73,7 +76,7 @@ export function ActivitiesRows({
             {t("heading")}
             {editable && (
               <EventDialog
-                seasonId={seasonId}
+                owner={{ seasonId }}
                 defaultDate={weeks[0]?.weekStart}
                 trigger={
                   <Button variant="outline" size="xs" type="button">
@@ -202,7 +205,13 @@ function EventStrip({
       ? t("date", { date: event.startDate })
       : t("dates", { start: event.startDate, end: event.endDate });
   const type = t(`types.${event.type}`);
-  const className = cn(STRIP_CLASS, TYPE_CLASS[event.type]);
+  const { organization } = event;
+  const className = cn(
+    STRIP_CLASS,
+    TYPE_CLASS[event.type],
+    // An organization event is outlined, so it stands apart from the season's own.
+    organization && "outline-2 -outline-offset-4 outline-current outline-dashed",
+  );
   const label = truncateLabel(event.name);
 
   const tooltip = (
@@ -210,11 +219,13 @@ function EventStrip({
       <span className="flex flex-col">
         <span className="font-medium">{event.name}</span>
         <span>{dates}</span>
+        {organization && <span>{t("organizationBadge", { name: organization.name })}</span>}
       </span>
     </TooltipContent>
   );
 
-  if (!editable) {
+  // The organization's events are changed only on the organization's page.
+  if (!editable || organization) {
     return (
       <Tooltip>
         <TooltipTrigger
@@ -222,7 +233,11 @@ function EventStrip({
             <span
               role="img"
               tabIndex={0}
-              aria-label={t("viewLabel", { name: event.name, type, dates })}
+              aria-label={
+                organization
+                  ? t("organizationViewLabel", { name: event.name, type, dates, organization: organization.name })
+                  : t("viewLabel", { name: event.name, type, dates })
+              }
               className={cn(
                 className,
                 "outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--foreground),inset_0_0_0_4px_var(--background)]",
@@ -239,7 +254,7 @@ function EventStrip({
   return (
     <Tooltip>
       <EventDialog
-        seasonId={seasonId}
+        owner={{ seasonId }}
         event={event}
         trigger={
           <TooltipTrigger

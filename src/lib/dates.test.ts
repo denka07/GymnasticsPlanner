@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDayMonth, formatDayMonthLong, shortTime, weekdayOf } from "./dates";
+import { formatDayMonth, formatDayMonthLong, formatDayMonthYear, shortTime, weekdayOf } from "./dates";
 
 describe("dates", () => {
   it("formats day and month in Swedish", () => {
@@ -13,6 +13,12 @@ describe("dates", () => {
   it("shortens times", () => {
     expect(shortTime("17:00:00")).toBe("17:00");
     expect(shortTime(null)).toBeNull();
+  });
+});
+
+describe("formatDayMonthYear", () => {
+  it("adds the year", () => {
+    expect(formatDayMonthYear("2031-09-02")).toMatch(/^2 sep.* 2031$/);
   });
 });
 

@@ -14,6 +14,7 @@ import {
 import { getAccessibleGroups } from "@/lib/access";
 import { canOpenSeason, canOpenSession, isUuid } from "@/lib/access/levels";
 import { requireUser } from "@/lib/auth";
+import { organizationEventsForWeek, type LinkableSeason } from "@/lib/organization-events";
 import { todayInStockholm } from "@/lib/session-view";
 import {
   parseWeekParam,
@@ -26,6 +27,8 @@ import {
   type WeekStoredInput,
 } from "@/lib/start-week";
 import { mondayOf } from "@/lib/weeks";
+
+import { loadOrganizationEventsBetween } from "./organization-events";
 
 export type StartWeek = {
   weekStart: string;
@@ -98,7 +101,15 @@ export async function getStartWeek(
     weekStart >= s.firstWeek && weekStart <= s.lastWeek;
   const rangeIds = openSeasons.filter(inRange).map((s) => s.id);
   const openIdList = openSeasons.map((s) => s.id);
-  const [eventRows, [slotRows, weekRows]] = await Promise.all([
+  // Organization events are seen through the seasons of the organization's
+  // groups the user may open, not through membership: a help coach with a
+  // share sees them too.
+  const groupOrganization = new Map(accessible.map((a) => [a.group.id, a.group.organizationId]));
+  const organizationIds = openSeasons.flatMap((s) => {
+    const organizationId = groupOrganization.get(s.groupId);
+    return organizationId && inRange(s) ? [organizationId] : [];
+  });
+  const [eventRows, organizationEventRows, [slotRows, weekRows]] = await Promise.all([
     // Events are shown only for seasons the user may open, not for single shared sessions.
     openIdList.length === 0
       ? Promise.resolve([])
@@ -112,6 +123,7 @@ export async function getStartWeek(
               gte(events.endDate, weekStart),
             ),
           ),
+    loadOrganizationEventsBetween(organizationIds, weekStart, sunday),
     rangeIds.length === 0
       ? Promise.resolve([[], []] as [
           (typeof trainingSlots.$inferSelect)[],
@@ -175,8 +187,31 @@ export async function getStartWeek(
         startDate: e.startDate,
         endDate: e.endDate,
         description: e.description,
+        organization: null,
       },
     ];
   });
+  const linkable: LinkableSeason[] = openSeasons.map((s) => ({
+    seasonId: s.id,
+    groupId: s.groupId,
+    groupName: names.get(s.groupId) ?? "",
+    organizationId: groupOrganization.get(s.groupId) ?? null,
+    firstWeek: s.firstWeek,
+    lastWeek: s.lastWeek,
+  }));
+  for (const { event: e, season } of organizationEventsForWeek(weekStart, organizationEventRows, linkable)) {
+    weekEvents.push({
+      id: e.id,
+      seasonId: season.seasonId,
+      groupId: season.groupId,
+      groupName: season.groupName,
+      name: e.name,
+      type: e.type,
+      startDate: e.startDate,
+      endDate: e.endDate,
+      description: e.description,
+      organization: { id: e.organizationId, name: e.organizationName },
+    });
+  }
   return { ...base, days: weekDays(weekStart, items, weekEvents) };
 }

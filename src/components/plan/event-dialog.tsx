@@ -4,6 +4,11 @@ import { Trash2Icon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useId, useState, useTransition, type ReactElement } from "react";
 
+import {
+  createOrganizationEventAction,
+  deleteOrganizationEventAction,
+  updateOrganizationEventAction,
+} from "@/app/organization-actions";
 import { createEventAction, deleteEventAction, updateEventAction } from "@/app/plan-actions";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,7 +22,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
 import type { EventType } from "@/db/schema";
+import { MAX_EVENT_DESCRIPTION_LENGTH } from "@/lib/data/schemas";
 import { EVENT_TYPE_ORDER } from "@/lib/events";
 
 import { ConfirmDelete } from "./confirm-delete";
@@ -29,9 +36,17 @@ export type EventValuesForm = {
   type: EventType;
   startDate: string;
   endDate: string;
+  /** Only for an organization event, whose description is edited here. */
+  description?: string | null;
 };
 
-type FormState = { name: string; type: EventType; startDate: string; endDate: string };
+/**
+ * Whose event it is: a season's (its description is edited on the week page)
+ * or an organization's (edited only here, by its admins, description included).
+ */
+export type EventOwner = { seasonId: string } | { organizationId: string };
+
+type FormState = { name: string; type: EventType; startDate: string; endDate: string; description: string };
 
 /**
  * Creates an event, or with `event` edits or deletes it. `defaultDate` is the
@@ -39,16 +54,18 @@ type FormState = { name: string; type: EventType; startDate: string; endDate: st
  */
 export function EventDialog({
   trigger,
-  seasonId,
+  owner,
   event,
   defaultDate,
 }: {
   trigger: ReactElement;
-  seasonId: string;
+  owner: EventOwner;
   event?: EventValuesForm;
   defaultDate?: string;
 }) {
   const t = useTranslations("Events");
+  const to = useTranslations("OrganizationEvents");
+  const forOrganization = "organizationId" in owner;
   const tc = useTranslations("Common");
   const errorMessage = useErrorMessage();
   const id = useId();
@@ -77,10 +94,16 @@ export function EventDialog({
   function submit(e: React.FormEvent) {
     e.preventDefault();
     startTransition(async () => {
-      const values = { ...state, endDate: state.endDate || state.startDate };
-      const result = event
-        ? await updateEventAction(event.id, values)
-        : await createEventAction(seasonId, values);
+      const { description, ...fields } = state;
+      const values = { ...fields, endDate: state.endDate || state.startDate };
+      const result =
+        "organizationId" in owner
+          ? event
+            ? await updateOrganizationEventAction(event.id, { ...values, description })
+            : await createOrganizationEventAction(owner.organizationId, { ...values, description })
+          : event
+            ? await updateEventAction(event.id, values)
+            : await createEventAction(owner.seasonId, values);
       if (result.ok) {
         setOpen(false);
       } else {
@@ -147,6 +170,20 @@ export function EventDialog({
             </div>
           </div>
 
+          {forOrganization && (
+            <div className="grid gap-2">
+              <Label htmlFor={`${id}-description`}>{t("descriptionLabel")}</Label>
+              <Textarea
+                id={`${id}-description`}
+                value={state.description}
+                placeholder={t("descriptionPlaceholder")}
+                maxLength={MAX_EVENT_DESCRIPTION_LENGTH}
+                rows={4}
+                onChange={(e) => setState((s) => ({ ...s, description: e.target.value }))}
+              />
+            </div>
+          )}
+
           {error && (
             <p role="alert" className="text-sm text-destructive">
               {error}
@@ -163,8 +200,12 @@ export function EventDialog({
                   </Button>
                 }
                 title={t("deleteTitle", { name: event.name })}
-                description={t("deleteText", { name: event.name })}
-                action={() => deleteEventAction(event.id)}
+                description={
+                  forOrganization ? to("deleteText", { name: event.name }) : t("deleteText", { name: event.name })
+                }
+                action={() =>
+                  forOrganization ? deleteOrganizationEventAction(event.id) : deleteEventAction(event.id)
+                }
               />
             ) : (
               <span />
@@ -191,6 +232,7 @@ function initialState(event: EventValuesForm | undefined, defaultDate: string | 
       type: event.type,
       startDate: event.startDate,
       endDate: event.endDate,
+      description: event.description ?? "",
     };
   }
   return {
@@ -198,5 +240,6 @@ function initialState(event: EventValuesForm | undefined, defaultDate: string | 
     type: "competition",
     startDate: defaultDate ?? "",
     endDate: defaultDate ?? "",
+    description: "",
   };
 }

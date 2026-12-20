@@ -5,6 +5,7 @@
  */
 import type { EventType } from "@/db/schema";
 import { EVENT_TYPE_ORDER } from "./events";
+import type { OrganizationRef } from "./organization-events";
 import { weekSessions, type SlotLike, type StoredSessionLike } from "./week-sessions";
 import { isMonday, weekdayDate } from "./weeks";
 
@@ -145,9 +146,14 @@ export function weekEnd(monday: string): string {
   return weekdayDate(monday, 7);
 }
 
-/** An event of a season the user may open, for the shown week. */
+/**
+ * An event for the shown week: one of a season the user may open, or one of
+ * the organization of such a season's group (`organization` set), shown once
+ * and linked to one of those seasons (organizationEventsForWeek).
+ */
 export type WeekEventInput = {
   id: string;
+  /** The season whose week page the event links to. */
   seasonId: string;
   groupId: string;
   groupName: string;
@@ -156,6 +162,8 @@ export type WeekEventInput = {
   startDate: string;
   endDate: string;
   description: string | null;
+  /** The organization of an organization event; null for a season's own event. */
+  organization: OrganizationRef | null;
 };
 
 /** The dates (Monday–Sunday) of the week starting `monday` that the event covers. */

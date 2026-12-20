@@ -156,6 +156,7 @@ function ev(over: Partial<WeekEventInput>): WeekEventInput {
     startDate: MON,
     endDate: MON,
     description: null,
+    organization: null,
     ...over,
   };
 }

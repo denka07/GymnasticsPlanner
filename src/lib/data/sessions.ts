@@ -22,7 +22,6 @@ import {
   stationExercises,
   stations,
   trainingSlots,
-  type Event,
   type FocusLevel,
   type Group,
   type Season,
@@ -34,6 +33,7 @@ import {
   allVisible,
   canEdit,
   getAccessibleGroups,
+  getMembership,
   getSeasonAccess,
   requireSeasonAccess,
   requireSessionAccess,
@@ -45,6 +45,7 @@ import { requireUser } from "@/lib/auth";
 import { keepsLink, withKeptLinks, type KeptLinks, type LinkOwner } from "@/lib/copy-links";
 import { otherSeasonWindow, type CopySource } from "@/lib/copy-sources";
 import { byName, canEditLink } from "@/lib/library";
+import { mergeEvents, type ShownEvent } from "@/lib/organization-events";
 import type { LinkedItem, LoadedPart } from "@/lib/outline";
 import { copyMapping } from "@/lib/session-plans";
 import { weekSessions, type WeekEntry } from "@/lib/week-sessions";
@@ -58,6 +59,7 @@ import {
   type AttachmentItem,
 } from "./attachment-files";
 import { hallsExist, listHallOptions, type HallOption } from "./halls";
+import { loadOrganizationEventsOfSeason } from "./organization-events";
 import { loadOutlines } from "./outlines";
 import { copyPlansStatements, countPlans, loadPlans, type LoadedPlan } from "./session-plans";
 import { loadStationLayouts, type DrawnLayoutItem } from "./station-layouts";
@@ -119,8 +121,14 @@ export type WeekPlan = {
   nextWeek: string | null;
   isBreak: boolean;
   note: string | null;
-  /** Events that overlap the week, by start date. */
-  events: Event[];
+  /**
+   * The season's own events and, read-only, its group's organization's
+   * events that overlap the week, together by start date
+   * (src/lib/organization-events.ts).
+   */
+  events: ShownEvent[];
+  /** True when the user is an admin of the organization whose events are shown, who edits them there. */
+  isOrganizationAdmin: boolean;
   /** By discipline sort order; disciplines without focus that week are left out. */
   focus: WeekFocus[];
   trainingSlots: TrainingSlot[];
@@ -201,7 +209,10 @@ export async function getWeekPlan(seasonId: string, weekStart: string): Promise<
   const { user, access } = await requireSeasonAccess(seasonId, "view");
   const db = getDb();
   const [row] = await db
-    .select({ season: seasons, group: { id: groups.id, name: groups.name } })
+    .select({
+      season: seasons,
+      group: { id: groups.id, name: groups.name, organizationId: groups.organizationId },
+    })
     .from(seasons)
     .innerJoin(groups, eq(groups.id, seasons.groupId))
     .where(eq(seasons.id, seasonId))
@@ -210,8 +221,9 @@ export async function getWeekPlan(seasonId: string, weekStart: string): Promise<
     notFound();
   }
   const sunday = weekdayDate(weekStart, 7);
+  const { organizationId, ...group } = row.group;
 
-  const [slots, weekRows, eventRows, focusRows, sessionRows, sourceRows] = await Promise.all([
+  const [slots, weekRows, eventRows, organizationEventRows, membership, focusRows, sessionRows, sourceRows] = await Promise.all([
     db
       .select()
       .from(trainingSlots)
@@ -233,6 +245,9 @@ export async function getWeekPlan(seasonId: string, weekStart: string): Promise<
         ),
       )
       .orderBy(asc(events.startDate), asc(events.name)),
+    // Visible to everyone who may open the season, members or not.
+    loadOrganizationEventsOfSeason(seasonId, { start: weekStart, end: sunday }),
+    organizationId ? getMembership(user.id, organizationId) : Promise.resolve(null),
     db
       .select({
         disciplineId: disciplines.id,
@@ -287,18 +302,23 @@ export async function getWeekPlan(seasonId: string, weekStart: string): Promise<
     group.items.push({ id: r.itemId, name: r.itemName, level: r.level });
   }
 
+  const organization =
+    organizationId && organizationEventRows.length > 0
+      ? { id: organizationId, name: organizationEventRows[0].organizationName }
+      : null;
   const previous = addWeeks(weekStart, -1);
   const next = addWeeks(weekStart, 1);
   return {
     access,
-    group: row.group,
+    group,
     season: row.season,
     weekStart,
     previousWeek: previous >= row.season.firstWeek ? previous : null,
     nextWeek: next <= row.season.lastWeek ? next : null,
     isBreak,
     note: week?.note ?? null,
-    events: eventRows,
+    events: mergeEvents(eventRows, organizationEventRows, organization),
+    isOrganizationAdmin: organization !== null && membership?.isAdmin === true,
     focus,
     trainingSlots: slots,
     sessions: weekSessions(slots, weekStart, isBreak, stored),
