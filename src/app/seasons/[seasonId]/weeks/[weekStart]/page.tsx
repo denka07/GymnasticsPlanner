@@ -1,4 +1,4 @@
-import { ChevronLeftIcon, ChevronRightIcon, TableIcon } from "lucide-react";
+import { Building2Icon, ChevronLeftIcon, ChevronRightIcon, TableIcon } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -184,6 +184,7 @@ async function WeekContent({
           events={plan.events}
           editable={editable}
           seasonHref={base}
+          isOrganizationAdmin={plan.isOrganizationAdmin}
         />
       )}
 
@@ -240,18 +241,26 @@ function WeekArrow({
   );
 }
 
-/** The events overlapping the week, with their descriptions (editable with edit access). */
+/**
+ * The events overlapping the week, with their descriptions: the season's own
+ * (editable with edit access) and its organization's (always read-only here;
+ * an admin of the organization gets a link to change them there).
+ */
 async function WeekEvents({
   events,
   editable,
   seasonHref,
+  isOrganizationAdmin,
 }: {
   events: WeekPlan["events"];
   editable: boolean;
   seasonHref: string;
+  isOrganizationAdmin: boolean;
 }) {
   const t = await getTranslations("Week");
   const te = await getTranslations("Events");
+  const hasOwn = events.some((e) => e.organization === null);
+  const organization = events.find((e) => e.organization !== null)?.organization ?? null;
   return (
     <section aria-labelledby="week-events-heading" className="grid gap-3">
       <h2
@@ -263,7 +272,7 @@ async function WeekEvents({
       <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {events.map((e) => (
           <li
-            key={e.id}
+            key={`${e.organization ? "organization" : "season"}:${e.id}`}
             className={cn(
               "grid content-start gap-2 rounded-xl border border-l-8 bg-card p-4",
               EVENT_ACCENT[e.type].bar,
@@ -282,6 +291,12 @@ async function WeekEvents({
                 >
                   {te(`types.${e.type}`)}
                 </span>
+                {e.organization && (
+                  <Badge variant="outline">
+                    <Building2Icon data-icon="inline-start" />
+                    {te("organizationBadge", { name: e.organization.name })}
+                  </Badge>
+                )}
                 <span className="text-muted-foreground">
                   {e.startDate === e.endDate
                     ? formatDayMonth(e.startDate)
@@ -292,7 +307,7 @@ async function WeekEvents({
                 </span>
               </p>
             </div>
-            {editable ? (
+            {editable && e.organization === null ? (
               <EventDescription eventId={e.id} initial={e.description ?? ""} />
             ) : e.description ? (
               <p className="break-words whitespace-pre-wrap">{e.description}</p>
@@ -302,14 +317,24 @@ async function WeekEvents({
           </li>
         ))}
       </ul>
-      {editable && (
-        <p>
-          <Link
-            href={seasonHref}
-            className="inline-flex min-h-11 items-center text-primary underline-offset-4 hover:underline"
-          >
-            {te("planLink")}
-          </Link>
+      {((editable && hasOwn) || (isOrganizationAdmin && organization)) && (
+        <p className="flex flex-wrap gap-x-6">
+          {editable && hasOwn && (
+            <Link
+              href={seasonHref}
+              className="inline-flex min-h-11 items-center text-primary underline-offset-4 hover:underline"
+            >
+              {te("planLink")}
+            </Link>
+          )}
+          {isOrganizationAdmin && organization && (
+            <Link
+              href={`/organizations/${organization.id}#organization-events-heading`}
+              className="inline-flex min-h-11 items-center text-primary underline-offset-4 hover:underline"
+            >
+              {te("organizationLink", { name: organization.name })}
+            </Link>
+          )}
         </p>
       )}
     </section>

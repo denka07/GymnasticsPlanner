@@ -1,4 +1,4 @@
-import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { Building2Icon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 import Link from "next/link";
 
@@ -93,7 +93,7 @@ export async function WeekView({ data }: { data: StartWeek }) {
               </h3>
               <ul className="grid gap-2">
                 {day.events.map((event) => (
-                  <li key={`event:${event.id}`}>
+                  <li key={`${event.organization ? "organization-event" : "event"}:${event.id}`}>
                     <EventCard event={event} weekStart={weekStart} />
                   </li>
                 ))}
@@ -165,7 +165,8 @@ export async function WeekView({ data }: { data: StartWeek }) {
 /**
  * An event card: clearly unlike a session card, with the type's colour as a
  * left bar and the type name as text. The whole card links to the week page
- * (a stretched link, so the "Visa mer" button can sit inside the card).
+ * (a stretched link, so the "Visa mer" button can sit inside the card). An
+ * organization event names its organization instead of a group.
  */
 async function EventCard({
   event,
@@ -199,7 +200,14 @@ async function EventCard({
           {event.name}
         </Link>
       </h4>
-      <span className="break-words font-medium">{event.groupName}</span>
+      {event.organization ? (
+        <span className="flex items-center gap-1.5 break-words font-medium">
+          <Building2Icon aria-hidden className="size-4 shrink-0" />
+          {t("Events.organizationBadge", { name: event.organization.name })}
+        </span>
+      ) : (
+        <span className="break-words font-medium">{event.groupName}</span>
+      )}
       {multiDay && (
         <span className="text-muted-foreground">
           {t("Events.dates", {

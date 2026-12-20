@@ -33,6 +33,11 @@ import {
   updateOrganizationSeason,
   type GroupToLink,
 } from "@/lib/data/organization-seasons";
+import {
+  createOrganizationEvent,
+  deleteOrganizationEvent,
+  updateOrganizationEvent,
+} from "@/lib/data/organization-events";
 import { errorKey } from "@/lib/data/schemas";
 
 /*
@@ -224,4 +229,23 @@ export async function setSeasonWeeksModeAction(seasonId: string, mode: string): 
 
 export async function unlinkSeasonAction(seasonId: string): Promise<ActionResult> {
   return run(() => unlinkSeason(seasonId));
+}
+
+// --- Organization events ----------------------------------------------------
+
+export async function createOrganizationEventAction(
+  organizationId: string,
+  input: unknown,
+): Promise<ActionResult> {
+  return run(async () => {
+    await createOrganizationEvent(organizationId, input);
+  });
+}
+
+export async function updateOrganizationEventAction(eventId: string, input: unknown): Promise<ActionResult> {
+  return run(() => updateOrganizationEvent(eventId, input));
+}
+
+export async function deleteOrganizationEventAction(eventId: string): Promise<ActionResult> {
+  return run(() => deleteOrganizationEvent(eventId));
 }

@@ -16,7 +16,6 @@ import {
   sessions,
   trainingSlots,
   type Discipline,
-  type Event,
   type FocusItem,
   type FocusLevel,
   type Group,
@@ -31,11 +30,13 @@ import {
   type AccessLevel,
 } from "@/lib/access";
 
+import { mergeEvents, type ShownEvent } from "@/lib/organization-events";
 import { todayInStockholm } from "@/lib/session-view";
 import { weeksBetween } from "@/lib/weeks";
 
 import { pathnamesOfSeason, releaseBlobs } from "./attachment-files";
 import { hallsExist } from "./halls";
+import { loadOrganizationEventsOfSeason } from "./organization-events";
 import { seasonInput, seasonInputFor, type SeasonValues } from "./schemas";
 
 export type DisciplineWithItems = Discipline & { focusItems: FocusItem[] };
@@ -65,8 +66,12 @@ export type SeasonPlan = {
   allocations: PlanAllocation[];
   /** Rows of season_weeks within the season's weeks: break flags and notes. */
   weekRows: SeasonWeek[];
-  /** All events of the season by start date; some may fall outside its weeks. */
-  events: Event[];
+  /**
+   * The season's own events (some may fall outside its weeks) and, read-only,
+   * its group's organization's events that overlap its weeks, together by
+   * start date (src/lib/organization-events.ts).
+   */
+  events: ShownEvent[];
 };
 
 /** Loads a season's plan. Calls notFound() without view access. */
@@ -74,9 +79,12 @@ export async function getSeasonPlan(seasonId: string): Promise<SeasonPlan> {
   const { access } = await requireSeasonAccess(seasonId, "view");
   const db = getDb();
 
-  const [[row], slots, disciplineRows, itemRows, allocationRows, weekRows, eventRows] = await Promise.all([
+  const [[row], slots, disciplineRows, itemRows, allocationRows, weekRows, eventRows, organizationEventRows] = await Promise.all([
     db
-      .select({ season: seasons, group: { id: groups.id, name: groups.name } })
+      .select({
+        season: seasons,
+        group: { id: groups.id, name: groups.name, organizationId: groups.organizationId },
+      })
       .from(seasons)
       .innerJoin(groups, eq(groups.id, seasons.groupId))
       .where(eq(seasons.id, seasonId))
@@ -129,11 +137,18 @@ export async function getSeasonPlan(seasonId: string): Promise<SeasonPlan> {
       .from(events)
       .where(eq(events.seasonId, seasonId))
       .orderBy(asc(events.startDate), asc(events.name)),
+    // Visible to everyone who may open the season, members or not.
+    loadOrganizationEventsOfSeason(seasonId),
   ]);
+  const { organizationId, ...group } = row.group;
+  const organization =
+    organizationId && organizationEventRows.length > 0
+      ? { id: organizationId, name: organizationEventRows[0].organizationName }
+      : null;
 
   return {
     access,
-    group: row.group,
+    group,
     season: row.season,
     trainingSlots: slots,
     disciplines: disciplineRows.map((d) => ({
@@ -145,7 +160,7 @@ export async function getSeasonPlan(seasonId: string): Promise<SeasonPlan> {
     weeks: weeksBetween(row.season.firstWeek, row.season.lastWeek),
     allocations: allocationRows,
     weekRows: weekRows.map((r) => r.week),
-    events: eventRows,
+    events: mergeEvents(eventRows, organizationEventRows, organization),
   };
 }
 

@@ -11,6 +11,7 @@ import {
   updateOrganizationSeasonAction,
 } from "@/app/organization-actions";
 import { MembersPanel } from "@/components/organization/members-panel";
+import { OrganizationEventsSection } from "@/components/organization/organization-events-section";
 import {
   AddGroupsDialog,
   OrganizationSeasonDialog,
@@ -25,6 +26,7 @@ import { NameDialog } from "@/components/plan/name-dialog";
 import { weekRangeText } from "@/components/plan/season-summary";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { listOrganizationEvents } from "@/lib/data/organization-events";
 import {
   listOrganizationSeasons,
   type OrganizationSeasonEntry,
@@ -50,9 +52,10 @@ async function OrganizationContent({
   const { organizationId } = await params;
   // Members only: everyone else gets notFound().
   const organization = await getOrganization(organizationId);
-  const [t, organizationSeasons] = await Promise.all([
+  const [t, organizationSeasons, organizationEvents] = await Promise.all([
     getTranslations(),
     listOrganizationSeasons(organizationId),
+    listOrganizationEvents(organizationId),
   ]);
   const { me } = organization;
 
@@ -146,6 +149,13 @@ async function OrganizationContent({
         organizationId={organization.id}
         organizationName={organization.name}
         seasons={organizationSeasons}
+        isAdmin={me.isAdmin}
+      />
+
+      <OrganizationEventsSection
+        organizationId={organization.id}
+        organizationName={organization.name}
+        events={organizationEvents}
         isAdmin={me.isAdmin}
       />
 

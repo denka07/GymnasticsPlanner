@@ -283,6 +283,9 @@
     "deleteEvent": "Ta bort aktivitet",
     "deleteTitle": "Ta bort {name}?",
     "deleteText": "Aktiviteten {name} tas bort från säsongen. Det går inte att ångra.",
+    "organizationBadge": "Föreningsaktivitet · {name}",
+    "organizationViewLabel": "{name} ({type}), {dates}, föreningsaktivitet i {organization}",
+    "organizationLink": "Ändra föreningens aktiviteter på sidan för {name}",
     "types": {
       "competition": "Tävling",
       "camp": "Läger",
@@ -1122,6 +1125,16 @@
     "moveShareSession": "Passet {date} · {season}",
     "move": "Flytta",
     "moving": "Flyttar …"
+  },
+  "OrganizationEvents": {
+    "heading": "Föreningens aktiviteter",
+    "intro": "Tävlingar, läger och annat för hela föreningen. De visas i säsongsplanen, på veckosidan och på startsidan för varje säsong i föreningens grupper som de infaller under.",
+    "none": "Föreningen har inga aktiviteter än.",
+    "newEvent": "Ny aktivitet",
+    "newFor": "Ny aktivitet i {name}",
+    "edit": "Ändra",
+    "editFor": "Ändra {name}",
+    "deleteText": "Aktiviteten {name} tas bort för hela föreningen och försvinner från alla gruppers säsonger. Det går inte att ångra."
   },
   "OrganizationSeasons": {
     "heading": "Föreningens säsonger",

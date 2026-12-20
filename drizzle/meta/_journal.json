@@ -141,6 +141,13 @@
       "when": 1797785543786,
       "tag": "0019_moaning_sally_floyd",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797798865521,
+      "tag": "0020_modern_namor",
+      "breakpoints": true
     }
   ]
 }

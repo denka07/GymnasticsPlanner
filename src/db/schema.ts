@@ -157,6 +157,34 @@ export const organizationSeasons = pgTable(
 );
 
 /**
+ * A dated activity for the whole organization. Shown, read-only, beside the
+ * own events of every season of the organization's groups whose weeks it
+ * overlaps; only the organization's admins change it. Same fields as a
+ * season's event. See "Organization event" in docs/data-model.md.
+ */
+export const organizationEvents = pgTable(
+  "organization_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    type: eventType("type").notNull(),
+    startDate: date("start_date", { mode: "string" }).notNull(),
+    endDate: date("end_date", { mode: "string" }).notNull(),
+    description: text("description"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("organization_events_organization_id_start_date_idx").on(t.organizationId, t.startDate),
+    check("organization_events_date_order_check", sql`${t.endDate} >= ${t.startDate}`),
+  ],
+);
+
+/**
  * One term for one group. `firstWeek` and `lastWeek` are Mondays and always
  * hold the season's effective weeks: for a season that inherits its weeks
  * (`inheritsWeeks`) they are a copy of its organization season's, rewritten
@@ -1053,6 +1081,14 @@ export const organizationsRelations = relations(organizations, ({ many }) => ({
   memberships: many(memberships),
   groups: many(groups),
   seasons: many(organizationSeasons),
+  events: many(organizationEvents),
+}));
+
+export const organizationEventsRelations = relations(organizationEvents, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [organizationEvents.organizationId],
+    references: [organizations.id],
+  }),
 }));
 
 export const organizationSeasonsRelations = relations(organizationSeasons, ({ one, many }) => ({
@@ -1164,6 +1200,7 @@ export const activitiesRelations = relations(activities, ({ one }) => ({
 export type Organization = typeof organizations.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;
 export type OrganizationSeason = typeof organizationSeasons.$inferSelect;
+export type OrganizationEvent = typeof organizationEvents.$inferSelect;
 export type Group = typeof groups.$inferSelect;
 export type NewGroup = typeof groups.$inferInsert;
 export type Season = typeof seasons.$inferSelect;
