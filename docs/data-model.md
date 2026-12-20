@@ -97,7 +97,7 @@ Rules:
 - Access is inherited downwards. Sharing a group gives access to all its seasons and sessions. Sharing a season gives access to all its sessions. Sharing a session gives access to that session only. When several shares apply, the highest level wins.
 - Someone with only some seasons of a group, or only some sessions of a season, sees the group with just those seasons or sessions in it and can open nothing else in it.
 - View access is read-only, with one exception: on the session page anyone who can view the session can tick parts off, reset the ticks and write the note after the session. Everything else (the season plan, its structure, sessions, their outlines and times, cancelling, copying) needs edit access.
-- Someone with edit access to a session can link their own personal exercises and stations into it. Links to items the editor cannot see in the library stay when they edit the session.
+- Someone with edit access to a session can link their own personal exercises and stations into it. Links to items the editor cannot see in the library stay when they edit the session. Copying a session's content keeps links to another user's personal items only in that user's own groups (see Session).
 - Someone with access to a session can read the personal exercises and stations it links to, even though they belong to another user. They cannot edit them or open them in the library. Global library content is readable by everyone.
 
 ## Season level
@@ -208,6 +208,8 @@ A week shows one session per training slot. Until a slot's session for a week is
 The focus for a session's week is not stored on the session. It is computed from the focus allocations for that week and shown while planning.
 
 A session's content (its parts, activities, drawn plans and attachments) can be copied from another session with content that the user can view, into a session they can edit. Groups that train one after another in the same hall can then keep the same stations standing. The week page offers, in this order: sessions on the same day in the same hall, nearest in time first (groups the user coaches or helps); the rest of the session's own season; and sessions of other seasons the user can open, other groups' included, dated up to four weeks before or after the week. The first of these is chosen at first; without one, the same weekday one week earlier in the season. Each source shows its group (when not the season's own), time, hall and number of parts. When the chosen source has drawings and another hall than the session (or the session has none), the user is told that the drawings were made for that hall, since their items keep their positions.
+
+A copy must not spread another user's personal stations and exercises to people they were never shared with. It keeps a link only to an item that is global, the copier's own, or owned by the owner of the target's group. Every other link is dropped without losing what was chosen: the activity's text starts with the dropped station's and exercises' names (example: "Bakvänd trampett, Pikerad volt: filma"), and a placed station in a drawing becomes an adapted copy with its layout and name but no station, as when a placed station is deleted.
 
 ### Session part
 

@@ -42,6 +42,7 @@ import {
 } from "@/lib/access";
 import { canOpenSession, isUuid } from "@/lib/access/levels";
 import { requireUser } from "@/lib/auth";
+import { keepsLink, withKeptLinks, type KeptLinks, type LinkOwner } from "@/lib/copy-links";
 import { otherSeasonWindow, type CopySource } from "@/lib/copy-sources";
 import { byName, canEditLink } from "@/lib/library";
 import type { LinkedItem, LoadedPart } from "@/lib/outline";
@@ -58,7 +59,7 @@ import {
 } from "./attachment-files";
 import { hallsExist, listHallOptions, type HallOption } from "./halls";
 import { loadOutlines } from "./outlines";
-import { copyPlansStatements, countPlans } from "./session-plans";
+import { copyPlansStatements, countPlans, loadPlans, type LoadedPlan } from "./session-plans";
 import { loadStationLayouts, type DrawnLayoutItem } from "./station-layouts";
 import {
   outlineInput,
@@ -765,6 +766,9 @@ export async function saveSessionOutline(target: unknown, input: unknown): Promi
  * The source's attachments are added to the target's own, pointing at the
  * same stored files. The source's drawn plans replace the target's, part
  * plans applying to the copied parts at the same positions.
+ * Links to another user's personal stations and exercises are kept only when
+ * that user owns the target's group; otherwise they become text, and placed
+ * stations adapted copies (src/lib/copy-links.ts).
  * Needs view access to the source and edit access to the target. Returns the
  * target session id and its new outline.
  */
@@ -781,15 +785,28 @@ export async function copySessionContent(
   if (resolved.sessionId === sourceSessionId) {
     throw invalid();
   }
-  const source = (await loadOutlines([sourceSessionId])).get(sourceSessionId) ?? [];
-  // Station and exercise links are copied as they are, like the text.
-  const parts: LoadedPart[] = source.map((p) => ({
-    id: crypto.randomUUID(),
-    title: p.title,
-    durationMinutes: p.durationMinutes,
-    activities: p.activities.map((a) => ({ ...a, id: crypto.randomUUID() })),
-  }));
   const db = getDb();
+  const [outlines, sourcePlans, [targetGroup]] = await Promise.all([
+    loadOutlines([sourceSessionId]),
+    loadPlans(sourceSessionId),
+    db
+      .select({ ownerId: groups.ownerId })
+      .from(seasons)
+      .innerJoin(groups, eq(groups.id, seasons.groupId))
+      .where(eq(seasons.id, resolved.seasonId))
+      .limit(1),
+  ]);
+  const source = outlines.get(sourceSessionId) ?? [];
+  const kept = await keptLinks(source, sourcePlans, user.id, targetGroup.ownerId);
+  const parts: LoadedPart[] = withKeptLinks(
+    source.map((p) => ({
+      id: crypto.randomUUID(),
+      title: p.title,
+      durationMinutes: p.durationMinutes,
+      activities: p.activities.map((a) => ({ ...a, id: crypto.randomUUID() })),
+    })),
+    kept,
+  );
   // Deleting the parts deletes their activities too; the new rows start not done.
   const clear = db.delete(sessionParts).where(eq(sessionParts.sessionId, resolved.sessionId));
   const inserts = [];
@@ -826,10 +843,48 @@ export async function copySessionContent(
       inserts.push(db.insert(activityExercises).values(exerciseRows));
     }
   }
-  const [copyFiles, copyPlans] = await Promise.all([
-    copyAttachmentsStatements(sourceSessionId, resolved.sessionId, user.id),
-    copyPlansStatements(sourceSessionId, resolved.sessionId, copyMapping(source, parts)),
-  ]);
+  const copyFiles = await copyAttachmentsStatements(sourceSessionId, resolved.sessionId, user.id);
+  const copyPlans = copyPlansStatements(sourcePlans, resolved.sessionId, copyMapping(source, parts), kept.stations);
   await db.batch([clear, ...inserts, ...copyFiles, ...copyPlans]);
   return { sessionId: resolved.sessionId, parts };
+}
+
+/**
+ * The stations and exercises, among those the source's outline and plans
+ * link to, that a copy by `userId` into a group owned by `groupOwnerId`
+ * keeps (keepsLink).
+ */
+async function keptLinks(
+  outline: readonly LoadedPart[],
+  plans: readonly LoadedPlan[],
+  userId: string,
+  groupOwnerId: string,
+): Promise<KeptLinks> {
+  const stationIds = new Set<string>();
+  const exerciseIds = new Set<string>();
+  for (const a of outline.flatMap((p) => p.activities)) {
+    if (a.station) stationIds.add(a.station.id);
+    for (const e of a.exercises) exerciseIds.add(e.id);
+  }
+  for (const item of plans.flatMap((p) => p.items)) {
+    if (item.content.kind === "station" && item.content.stationId) stationIds.add(item.content.stationId);
+  }
+  const db = getDb();
+  const [stationRows, exerciseRows] = await Promise.all([
+    stationIds.size === 0
+      ? []
+      : db
+          .select({ id: stations.id, scope: stations.scope, ownerId: stations.ownerId })
+          .from(stations)
+          .where(inArray(stations.id, [...stationIds])),
+    exerciseIds.size === 0
+      ? []
+      : db
+          .select({ id: exercises.id, scope: exercises.scope, ownerId: exercises.ownerId })
+          .from(exercises)
+          .where(inArray(exercises.id, [...exerciseIds])),
+  ]);
+  const keep = (rows: LinkOwner[]) =>
+    new Set(rows.filter((r) => keepsLink(r, userId, groupOwnerId)).map((r) => r.id));
+  return { stations: keep(stationRows), exercises: keep(exerciseRows) };
 }

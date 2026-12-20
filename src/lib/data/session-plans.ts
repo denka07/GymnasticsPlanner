@@ -23,6 +23,7 @@ import {
   stations,
 } from "@/db/schema";
 import { allVisible, canEdit, getSeasonAccess, requireSessionAccess, visibleTo, type AccessLevel } from "@/lib/access";
+import { withKeptStations } from "@/lib/copy-links";
 import { isUuid } from "@/lib/access/levels";
 import { requireUser } from "@/lib/auth";
 import { equipmentImageUrl } from "@/lib/equipment-configurations";
@@ -763,15 +764,17 @@ export async function setSessionHall(sessionId: unknown, hallId: unknown): Promi
  * Statements that replace the target session's plans with copies of the
  * source's, for a copied outline: part plans apply to the parts at the same
  * positions (`parts` maps source to copy) and links follow the copied
- * activities. Run them after the copied parts and activities are inserted.
+ * activities. Placed stations not in `keptStations` become adapted copies
+ * without a station (src/lib/copy-links.ts). Run them after the copied parts
+ * and activities are inserted.
  */
-export async function copyPlansStatements(
-  sourceSessionId: string,
+export function copyPlansStatements(
+  source: readonly LoadedPlan[],
   targetSessionId: string,
   mapping: { parts: ReadonlyMap<string, string>; activities: ReadonlyMap<string, string> },
-): Promise<BatchItem<"pg">[]> {
+  keptStations: ReadonlySet<string>,
+): BatchItem<"pg">[] {
   const db = getDb();
-  const source = await loadPlans(sourceSessionId);
   const statements: BatchItem<"pg">[] = [db.delete(P).where(eq(P.sessionId, targetSessionId))];
   for (const plan of source) {
     const id = crypto.randomUUID();
@@ -786,7 +789,7 @@ export async function copyPlansStatements(
       ),
     );
     const copied = copyItems(
-      plan.items,
+      withKeptStations(plan.items, keptStations),
       () => crypto.randomUUID(),
       (activityId) => mapping.activities.get(activityId) ?? null,
     );
