@@ -172,9 +172,9 @@ See [Organizations](data-model.md#organizations) in the data model. Delivered in
 
 - **Organizations and memberships.** Creating an organization (förening), renaming and deleting it (admins); inviting members by email with the roles coach and admin (the invitation waits until sign-in, like a share), changing roles, removing members and leaving, with the last admin protected; an organization page with its members and groups. The start page lists the user's organizations and their groups per organization beside personal groups. Groups created in an organization (coach role), the group's coach and the admins with owner rights, changing a group's coach, groups without a coach after the coach leaves. Sharing limited to members; shares received on the organization's groups deleted when a member leaves. Moving a personal group into an organization, after listing and deleting shares to non-members. Removing a group from the organization by deleting it or giving it to its coach, and deleting an organization with that choice per group.
 - **Organization seasons.** Organization seasons; linking group seasons to them with prefilled suggestions or creating new ones as copies; inherited weeks, and own weeks when an organization season shrinks below a season's data. A season keeps its effective weeks in its own week columns, which are rewritten with the organization season's weeks in the same transaction while it inherits, so everything that reads a season's weeks works unchanged.
-- **Organization events.** Events for the whole organization, edited by admins and shown in every linked group's week page, season plan and start page.
+- **Organization events.** Events for the whole organization, edited by admins on the organization page and shown, read-only, on the week page, season plan and start page of every season of the organization's groups whose weeks they overlap.
 
-Progress: organizations and memberships, and organization seasons, are built; organization events come next.
+Progress: organizations and memberships, organization seasons and organization events are built; organizations are complete.
 
 Done when two coaches in one organization each plan their group, the admin manages both, and a help coach invited as a member follows a shared group.
 

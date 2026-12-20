@@ -193,6 +193,9 @@ Rules:
 - Only admins create, edit and delete organization events.
 - An organization event is shown wherever a season's own events are shown (the week page, the season plan and the start page), for every season of every group of the organization whose weeks it overlaps, marked as the organization's.
 - Everyone who can open such a season sees it, help coaches with a share included. It can be edited only by admins, from the organization.
+- Every member sees the organization's events on the organization page; admins create, edit and delete them there, description included. On a season's pages they are read-only, sorted together with the season's own events by start date; an admin gets a link to the organization page from the week page.
+- The start page shows an organization event once per week, however many of the user's groups are in the organization, and links it to the week page of one of the seasons that shows it (the first by group name). As for a season's own events, only seasons the user can open count, and only those whose weeks include the shown week.
+- An organization event is not data of the seasons that show it: copying a season does not copy it, and it does not count when an organization season's weeks change (see Season (additions)). A group removed from the organization no longer shows its events.
 
 ### Delivery
 
