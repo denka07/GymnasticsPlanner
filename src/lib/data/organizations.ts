@@ -43,7 +43,8 @@ import {
 } from "@/lib/organizations";
 
 import { pathnamesOfGroup, releaseBlobs } from "./attachment-files";
-import { UserError } from "./errors";
+import { databaseErrorCode, UserError } from "./errors";
+import { unlinkSeasons } from "./organization-seasons";
 import {
   groupFateInput,
   groupFatesInput,
@@ -577,7 +578,9 @@ async function deleteGroupsAndFiles(
 
 /**
  * Removes a group from its organization: deletes it, or gives it to its
- * coach as a personal group (only when it has one). Admins only.
+ * coach as a personal group (only when it has one). Given away, its seasons
+ * are unlinked from the organization seasons and keep their weeks as their
+ * own. Admins only.
  */
 export async function removeGroupFromOrganization(groupId: unknown, fate: unknown): Promise<void> {
   const { group } = await requireOrganizationGroup(groupId);
@@ -586,17 +589,21 @@ export async function removeGroupFromOrganization(groupId: unknown, fate: unknow
     await deleteGroupsAndFiles([group.id]);
     return;
   }
-  const updated = await getDb()
-    .update(groups)
-    .set({ organizationId: null })
-    .where(
-      and(
-        eq(groups.id, group.id),
-        eq(groups.organizationId, group.organizationId),
-        isNotNull(groups.ownerId),
-      ),
-    )
-    .returning({ id: groups.id });
+  const db = getDb();
+  const [updated] = await db.batch([
+    db
+      .update(groups)
+      .set({ organizationId: null })
+      .where(
+        and(
+          eq(groups.id, group.id),
+          eq(groups.organizationId, group.organizationId),
+          isNotNull(groups.ownerId),
+        ),
+      )
+      .returning({ id: groups.id }),
+    unlinkSeasons(and(eq(seasons.groupId, group.id), groupIsPersonal())!),
+  ]);
   if (updated.length === 0) {
     throw new UserError("groupHasNoCoach");
   }
@@ -618,8 +625,9 @@ export async function listGroupsToSettle(organizationId: string): Promise<GroupT
 
 /**
  * Deletes the organization. `fates` says, for every one of its groups,
- * whether it is deleted or given to its coach. Admins only. Its memberships
- * go with it.
+ * whether it is deleted or given to its coach. Admins only. Its
+ * memberships and organization seasons go with it; the seasons of the groups
+ * given away are unlinked and keep their weeks as their own.
  */
 export async function deleteOrganization(organizationId: string, fates: unknown): Promise<void> {
   await requireMembership(organizationId, "admin");
@@ -642,28 +650,33 @@ export async function deleteOrganization(organizationId: string, fates: unknown)
         .update(groups)
         .set({ organizationId: null })
         .where(and(inArray(groups.id, given), isNotNull(groups.ownerId))),
+      unlinkSeasons(and(inArray(seasons.groupId, given), groupIsPersonal())!),
     );
   }
-  // A group added meanwhile still points at the organization, and the
-  // foreign key then stops the delete, so nothing is lost unseen.
+  // A group added meanwhile still points at the organization, and a season
+  // still linked to one of its organization seasons points at that: the
+  // foreign keys then stop the delete, so nothing is lost unseen.
   extra.push(db.delete(organizations).where(eq(organizations.id, organizationId)));
   try {
     await deleteGroupsAndFiles(deleted, extra);
   } catch (error) {
-    if (isForeignKeyViolation(error)) {
+    if (databaseErrorCode(error) === "23503") {
       throw new UserError("organizationChanged");
     }
     throw error;
   }
 }
 
-function isForeignKeyViolation(error: unknown): boolean {
-  for (let e: unknown = error; e && typeof e === "object"; e = (e as { cause?: unknown }).cause) {
-    if ((e as { code?: unknown }).code === "23503") {
-      return true;
-    }
-  }
-  return false;
+/**
+ * SQL that is true while the season's group is personal: in a statement
+ * after the one that gives the group to its coach, it unlinks the group's
+ * seasons only if the group did leave.
+ */
+function groupIsPersonal(): SQL {
+  return sql`exists (${getDb()
+    .select({ one: sql`1` })
+    .from(groups)
+    .where(and(eq(groups.id, seasons.groupId), isNull(groups.organizationId)))})`;
 }
 
 // --- Sharing within an organization ------------------------------------------

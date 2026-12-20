@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   errorKey,
+  groupChoicesInput,
   groupFatesInput,
   invitationInput,
   organizationRolesInput,
+  organizationSeasonInput,
 } from "./schemas";
 
 describe("organizationRolesInput", () => {
@@ -48,5 +50,46 @@ describe("groupFatesInput", () => {
   it("rejects other choices and malformed ids", () => {
     expect(groupFatesInput.safeParse({ [groupId]: "keep" }).success).toBe(false);
     expect(groupFatesInput.safeParse({ "not-an-id": "delete" }).success).toBe(false);
+  });
+});
+
+describe("organizationSeasonInput", () => {
+  it("turns the weeks into Mondays", () => {
+    expect(
+      organizationSeasonInput.parse({
+        name: " 2026 HT ",
+        firstWeek: { year: 2026, week: 34 },
+        lastWeek: { year: 2026, week: 50 },
+      }),
+    ).toEqual({ name: "2026 HT", firstWeek: "2026-08-17", lastWeek: "2026-12-07" });
+  });
+
+  it("refuses weeks in the wrong order", () => {
+    const result = organizationSeasonInput.safeParse({
+      name: "2026 HT",
+      firstWeek: { year: 2026, week: 50 },
+      lastWeek: { year: 2026, week: 34 },
+    });
+    expect(result.success).toBe(false);
+    expect(errorKey(result.error!)).toBe("weekOrder");
+  });
+});
+
+describe("groupChoicesInput", () => {
+  const groupId = "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+  const seasonId = "7f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+
+  it("accepts linking and creating", () => {
+    expect(
+      groupChoicesInput.parse([
+        { groupId, action: "link", seasonId },
+        { groupId, action: "create" },
+      ]),
+    ).toHaveLength(2);
+  });
+
+  it("needs a season to link", () => {
+    expect(groupChoicesInput.safeParse([{ groupId, action: "link" }]).success).toBe(false);
+    expect(groupChoicesInput.safeParse([{ groupId, action: "skip" }]).success).toBe(false);
   });
 });

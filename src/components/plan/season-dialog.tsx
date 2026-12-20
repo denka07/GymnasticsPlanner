@@ -151,7 +151,9 @@ function previewCount(input: SeasonInput): number | null {
  * Creates or edits a season: name, week range and training days, each with
  * an optional default hall. When a save changes a day's hall and that day
  * has upcoming stored sessions with another hall, the user is asked whether
- * to change those too (`applyHalls`).
+ * to change those too (`applyHalls`). A season that inherits its weeks
+ * from an organization season (`weeksInheritedFrom`) shows them but cannot
+ * change them here.
  */
 export function SeasonDialog({
   trigger,
@@ -161,6 +163,7 @@ export function SeasonDialog({
   halls = [],
   action,
   applyHalls,
+  weeksInheritedFrom,
 }: {
   trigger: ReactElement;
   title: string;
@@ -169,7 +172,10 @@ export function SeasonDialog({
   halls?: HallChoice[];
   action: (input: SeasonInput) => Promise<ActionResult & { hallChanges?: HallChange[] }>;
   applyHalls?: (trainingSlotIds: string[]) => Promise<ActionResult>;
+  /** The organization season the weeks are inherited from, if they are. */
+  weeksInheritedFrom?: string;
 }) {
+  const to = useTranslations("OrganizationSeasons");
   const th = useTranslations("Halls");
   const t = useTranslations("Seasons");
   const tc = useTranslations("Common");
@@ -302,6 +308,7 @@ export function SeasonDialog({
               week={state.firstWeek}
               onYear={(v) => set("firstYear", v)}
               onWeek={(v) => set("firstWeek", v)}
+              disabled={weeksInheritedFrom !== undefined}
             />
             <WeekFields
               id={`${id}-last`}
@@ -310,8 +317,14 @@ export function SeasonDialog({
               week={state.lastWeek}
               onYear={(v) => set("lastYear", v)}
               onWeek={(v) => set("lastWeek", v)}
+              disabled={weeksInheritedFrom !== undefined}
             />
           </div>
+          {weeksInheritedFrom !== undefined && (
+            <p className="-mt-3 text-sm text-muted-foreground">
+              {to("weeksInherited", { name: weeksInheritedFrom })}
+            </p>
+          )}
           {count !== null && (
             <p className="-mt-3 text-sm text-muted-foreground">{t("weekCount", { count })}</p>
           )}
@@ -422,6 +435,7 @@ export function WeekFields({
   week,
   onYear,
   onWeek,
+  disabled = false,
 }: {
   id: string;
   legend: string;
@@ -429,6 +443,7 @@ export function WeekFields({
   week: string;
   onYear: (value: string) => void;
   onWeek: (value: string) => void;
+  disabled?: boolean;
 }) {
   const t = useTranslations("Seasons");
   return (
@@ -446,6 +461,7 @@ export function WeekFields({
             min={2000}
             max={2100}
             value={year}
+            disabled={disabled}
             onChange={(e) => onYear(e.target.value)}
           />
         </div>
@@ -460,6 +476,7 @@ export function WeekFields({
             min={1}
             max={53}
             value={week}
+            disabled={disabled}
             onChange={(e) => onWeek(e.target.value)}
           />
         </div>

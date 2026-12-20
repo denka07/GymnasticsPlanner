@@ -36,7 +36,7 @@ import { weeksBetween } from "@/lib/weeks";
 
 import { pathnamesOfSeason, releaseBlobs } from "./attachment-files";
 import { hallsExist } from "./halls";
-import { seasonInput, type SeasonValues } from "./schemas";
+import { seasonInput, seasonInputFor, type SeasonValues } from "./schemas";
 
 export type DisciplineWithItems = Discipline & { focusItems: FocusItem[] };
 
@@ -214,7 +214,9 @@ function upcomingWithOtherHall(slotId: string, hallId: string | null, today: str
 
 /**
  * Updates name, weeks and training slots in one transaction. Allocations
- * outside a shrunk week range are kept; they are just not shown.
+ * outside a shrunk week range are kept; they are just not shown. The weeks
+ * of a season that inherits them from its organization season are left as
+ * they are.
  *
  * Slots are matched by weekday and updated in place, so stored sessions stay
  * linked to their slot. A removed weekday deletes its slot; its stored
@@ -229,9 +231,16 @@ export async function updateSeason(
   input: unknown,
 ): Promise<SlotHallChange[]> {
   await requireSeasonAccess(seasonId, "edit");
-  const values = seasonInput.parse(input);
-  await requireHalls(values);
   const db = getDb();
+  const [current] = await db
+    .select({ firstWeek: seasons.firstWeek, lastWeek: seasons.lastWeek })
+    .from(seasons)
+    .where(eq(seasons.id, seasonId))
+    .limit(1);
+  // The season may keep the weeks it has, even past the limit (for one that
+  // inherits them, those are the inherited weeks, which are not changed here).
+  const values = seasonInputFor(current ?? null).parse(input);
+  await requireHalls(values);
   const existing = await db
     .select({ id: trainingSlots.id, weekday: trainingSlots.weekday, hallId: trainingSlots.hallId })
     .from(trainingSlots)
@@ -244,8 +253,10 @@ export async function updateSeason(
     .update(seasons)
     .set({
       name: values.name,
-      firstWeek: values.firstWeek,
-      lastWeek: values.lastWeek,
+      // A season that inherits its weeks keeps them: they change only with
+      // its organization season (see src/lib/data/organization-seasons.ts).
+      firstWeek: sql`case when ${seasons.inheritsWeeks} then ${seasons.firstWeek} else ${values.firstWeek}::date end`,
+      lastWeek: sql`case when ${seasons.inheritsWeeks} then ${seasons.lastWeek} else ${values.lastWeek}::date end`,
     })
     .where(eq(seasons.id, seasonId));
   const removed = existing.filter((s) => !keep.has(s.weekday)).map((s) => s.id);

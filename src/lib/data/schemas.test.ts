@@ -6,6 +6,7 @@ import {
   focusItemInput,
   name,
   seasonInput,
+  seasonInputFor,
   type SeasonInput,
 } from "./schemas";
 
@@ -88,6 +89,16 @@ describe("seasonInput", () => {
     expect(keyOf({ ...valid, firstWeek: first, lastWeek: { year: 2027, week: 8 } })).toBe(
       "tooManyWeeks",
     );
+  });
+
+  it("accepts a season's current weeks even when they are longer than 60", () => {
+    const long = { ...valid, firstWeek: { year: 2026, week: 1 }, lastWeek: { year: 2027, week: 8 } };
+    const current = { firstWeek: "2025-12-29", lastWeek: "2027-02-22" };
+    expect(seasonInputFor(current).parse(long)).toMatchObject(current);
+    // Changing them, the limit applies again.
+    const changed = seasonInputFor(current).safeParse({ ...long, lastWeek: { year: 2027, week: 9 } });
+    expect(changed.success).toBe(false);
+    expect(changed.error && errorKey(changed.error)).toBe("tooManyWeeks");
   });
 
   it("rejects a week number the year does not have", () => {

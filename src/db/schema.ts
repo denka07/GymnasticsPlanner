@@ -132,7 +132,37 @@ export const groups = pgTable(
   ],
 );
 
-/** One term for one group. `firstWeek` and `lastWeek` are Mondays. */
+/**
+ * A term the whole organization plans for. `firstWeek` and `lastWeek` are
+ * Mondays. Group seasons are linked to it (seasons.organizationSeasonId).
+ */
+export const organizationSeasons = pgTable(
+  "organization_seasons",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    firstWeek: date("first_week", { mode: "string" }).notNull(),
+    lastWeek: date("last_week", { mode: "string" }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("organization_seasons_organization_id_idx").on(t.organizationId),
+    check("organization_seasons_week_order_check", sql`${t.lastWeek} >= ${t.firstWeek}`),
+  ],
+);
+
+/**
+ * One term for one group. `firstWeek` and `lastWeek` are Mondays and always
+ * hold the season's effective weeks: for a season that inherits its weeks
+ * (`inheritsWeeks`) they are a copy of its organization season's, rewritten
+ * whenever those change, so everything that reads a season's weeks reads
+ * these columns. See "Season (additions)" in docs/data-model.md.
+ */
 export const seasons = pgTable(
   "seasons",
   {
@@ -143,13 +173,33 @@ export const seasons = pgTable(
     name: text("name").notNull(),
     firstWeek: date("first_week", { mode: "string" }).notNull(),
     lastWeek: date("last_week", { mode: "string" }).notNull(),
+    /**
+     * The organization season this season is linked to, only for a group of
+     * the same organization (checked on the server). Unlinking is always
+     * explicit and keeps the effective weeks as the season's own; the foreign
+     * key stops anything else, such as an organization deleted while one of
+     * its seasons was being linked.
+     */
+    organizationSeasonId: uuid("organization_season_id").references(
+      (): AnyPgColumn => organizationSeasons.id,
+      { onDelete: "restrict" },
+    ),
+    /** True while the season takes its weeks from its organization season. */
+    inheritsWeeks: boolean("inherits_weeks").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (t) => [
     index("seasons_group_id_idx").on(t.groupId),
+    index("seasons_organization_season_id_idx").on(t.organizationSeasonId),
+    // NULLs are distinct, so a group can have any number of unlinked seasons.
+    unique("seasons_group_id_organization_season_id_unique").on(t.groupId, t.organizationSeasonId),
     check("seasons_week_order_check", sql`${t.lastWeek} >= ${t.firstWeek}`),
+    check(
+      "seasons_inherits_weeks_check",
+      sql`not ${t.inheritsWeeks} or ${t.organizationSeasonId} is not null`,
+    ),
   ],
 );
 
@@ -1002,6 +1052,15 @@ export const groupsRelations = relations(groups, ({ one, many }) => ({
 export const organizationsRelations = relations(organizations, ({ many }) => ({
   memberships: many(memberships),
   groups: many(groups),
+  seasons: many(organizationSeasons),
+}));
+
+export const organizationSeasonsRelations = relations(organizationSeasons, ({ one, many }) => ({
+  organization: one(organizations, {
+    fields: [organizationSeasons.organizationId],
+    references: [organizations.id],
+  }),
+  seasons: many(seasons),
 }));
 
 export const membershipsRelations = relations(memberships, ({ one }) => ({
@@ -1014,6 +1073,10 @@ export const membershipsRelations = relations(memberships, ({ one }) => ({
 
 export const seasonsRelations = relations(seasons, ({ one, many }) => ({
   group: one(groups, { fields: [seasons.groupId], references: [groups.id] }),
+  organizationSeason: one(organizationSeasons, {
+    fields: [seasons.organizationSeasonId],
+    references: [organizationSeasons.id],
+  }),
   trainingSlots: many(trainingSlots),
   weeks: many(seasonWeeks),
   disciplines: many(disciplines),
@@ -1100,6 +1163,7 @@ export const activitiesRelations = relations(activities, ({ one }) => ({
 
 export type Organization = typeof organizations.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;
+export type OrganizationSeason = typeof organizationSeasons.$inferSelect;
 export type Group = typeof groups.$inferSelect;
 export type NewGroup = typeof groups.$inferInsert;
 export type Season = typeof seasons.$inferSelect;

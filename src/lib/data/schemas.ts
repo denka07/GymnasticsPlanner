@@ -10,8 +10,7 @@ import { stationLayoutInput } from "../station-layouts";
 
 import {
   isValidIsoWeek,
-  MAX_SEASON_WEEKS,
-  weekCount,
+  seasonLengthAllowed,
   weekInputToMonday,
   type WeekInput,
 } from "../season-weeks";
@@ -72,51 +71,66 @@ const weekInput = z.object({
   week: z.number({ error: "invalidWeek" }).int({ error: "invalidWeek" }),
 });
 
+/** A season's weeks as stored: the Mondays of its first and last week. */
+type MondayRange = { firstWeek: string; lastWeek: string };
+
 /**
  * The Mondays of a season first and last week, or null (after reporting an
  * issue) when the last week is before the first or the season is too long.
+ * A range longer than the limit is accepted when it is `current`, the
+ * weeks the season already has (see seasonLengthAllowed).
  */
 function mondayRange(
   s: { firstWeek: WeekInput; lastWeek: WeekInput },
   ctx: z.RefinementCtx,
-): { firstWeek: string; lastWeek: string } | null {
+  current: MondayRange | null = null,
+): MondayRange | null {
   const firstMonday = weekInputToMonday(s.firstWeek);
   const lastMonday = weekInputToMonday(s.lastWeek);
   if (lastMonday < firstMonday) {
     ctx.addIssue({ code: "custom", message: "weekOrder", path: ["lastWeek"] });
     return null;
   }
-  if (weekCount(firstMonday, lastMonday) > MAX_SEASON_WEEKS) {
+  if (!seasonLengthAllowed(firstMonday, lastMonday, current)) {
     ctx.addIssue({ code: "custom", message: "tooManyWeeks", path: ["lastWeek"] });
     return null;
   }
   return { firstWeek: firstMonday, lastWeek: lastMonday };
 }
 
-export const seasonInput = z
-  .object({
-    name,
-    firstWeek: weekInput.refine(isValidIsoWeek, { error: "invalidWeek" }),
-    lastWeek: weekInput.refine(isValidIsoWeek, { error: "invalidWeek" }),
-    trainingSlots: z.array(trainingSlotInput).max(7),
-  })
-  .superRefine((s, ctx) => {
-    const days = s.trainingSlots.map((slot) => slot.weekday);
-    if (new Set(days).size !== days.length) {
-      ctx.addIssue({ code: "custom", message: "duplicateWeekday", path: ["trainingSlots"] });
-    }
-  })
-  .transform((s, ctx) => {
-    const range = mondayRange(s, ctx);
-    if (range === null) {
-      return z.NEVER;
-    }
-    return {
-      name: s.name,
-      ...range,
-      trainingSlots: [...s.trainingSlots].sort((a, b) => a.weekday - b.weekday),
-    };
-  });
+/**
+ * A season's name, weeks and training days. `current` is the weeks of the
+ * season being edited, which it may keep even when longer than the limit.
+ */
+export function seasonInputFor(current: MondayRange | null) {
+  return z
+    .object({
+      name,
+      firstWeek: weekInput.refine(isValidIsoWeek, { error: "invalidWeek" }),
+      lastWeek: weekInput.refine(isValidIsoWeek, { error: "invalidWeek" }),
+      trainingSlots: z.array(trainingSlotInput).max(7),
+    })
+    .superRefine((s, ctx) => {
+      const days = s.trainingSlots.map((slot) => slot.weekday);
+      if (new Set(days).size !== days.length) {
+        ctx.addIssue({ code: "custom", message: "duplicateWeekday", path: ["trainingSlots"] });
+      }
+    })
+    .transform((s, ctx) => {
+      const range = mondayRange(s, ctx, current);
+      if (range === null) {
+        return z.NEVER;
+      }
+      return {
+        name: s.name,
+        ...range,
+        trainingSlots: [...s.trainingSlots].sort((a, b) => a.weekday - b.weekday),
+      };
+    });
+}
+
+/** A new season: its weeks are limited to MAX_SEASON_WEEKS. */
+export const seasonInput = seasonInputFor(null);
 
 export type SeasonInput = z.input<typeof seasonInput>;
 export type SeasonValues = z.output<typeof seasonInput>;
@@ -561,3 +575,46 @@ export const groupFateInput = z.enum(["delete", "give"], { error: "invalid" });
 
 /** The choice per group, by group id, when an organization is deleted. */
 export const groupFatesInput = z.record(id, groupFateInput, { error: "invalid" });
+
+// --- Organization seasons ---------------------------------------------------
+
+/** An organization season: name and weeks, entered as for a season. */
+export const organizationSeasonInput = z
+  .object({
+    name,
+    firstWeek: weekInput.refine(isValidIsoWeek, { error: "invalidWeek" }),
+    lastWeek: weekInput.refine(isValidIsoWeek, { error: "invalidWeek" }),
+  })
+  .transform((s, ctx) => {
+    const range = mondayRange(s, ctx);
+    if (range === null) {
+      return z.NEVER;
+    }
+    return { name: s.name, ...range };
+  });
+
+export type OrganizationSeasonInput = z.input<typeof organizationSeasonInput>;
+
+/** Most groups one "add groups" save may take. */
+export const MAX_GROUP_CHOICES = 200;
+
+/**
+ * What an admin chose per group when adding groups to an organization season:
+ * link one of its seasons, or create a new one. Skipped groups are left out.
+ */
+export const groupChoicesInput = z
+  .array(
+    z.discriminatedUnion(
+      "action",
+      [
+        z.object({ groupId: id, action: z.literal("link"), seasonId: id }),
+        z.object({ groupId: id, action: z.literal("create") }),
+      ],
+      { error: "invalid" },
+    ),
+    { error: "invalid" },
+  )
+  .max(MAX_GROUP_CHOICES, { error: "invalid" });
+
+/** Whether a linked season inherits its organization season's weeks or has its own. */
+export const weeksModeInput = z.enum(["inherit", "own"], { error: "invalid" });
