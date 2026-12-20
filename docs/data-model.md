@@ -133,7 +133,7 @@ A person has at most one membership per organization and can be a member of seve
 
 Rules:
 
-- Admin (organization admin; unrelated to the system administrator who maintains the library): renames and deletes the organization; invites, removes and changes the roles of members; manages organization seasons and organization events; links groups' seasons to organization seasons; removes groups from the organization; changes a group's coach. An admin has owner rights on every group of the organization and everything in it.
+- Admin (organization admin; unrelated to the system administrator who maintains the library): renames and deletes the organization; invites, removes and changes the roles of members; manages organization seasons and organization events; links groups' seasons to organization seasons and unlinks them; removes groups from the organization; changes a group's coach. An admin has owner rights on every group of the organization and everything in it.
 - Coach: creates groups in the organization and moves their own personal groups into it.
 - Every member, whatever their role, sees the organization, its members, its seasons and its events, and can receive shares on its groups.
 - An organization always has at least one admin: the last admin cannot leave, be removed or lose the admin role. Only admins who have signed in count; an invited admin who has not signed in yet does not.
@@ -175,8 +175,10 @@ Rules:
 - An admin adds groups to an organization season. For each group they either link an existing season of the group that is not linked yet, or create a new one. Suggestions are prefilled: an unlinked season of the group whose weeks overlap the organization season's most (ties: the name that matches) is suggested for linking; a group without one gets a new season.
 - A new season gets the organization season's name and inherits its weeks. It is created as a copy of the group's latest season (training slots, disciplines and focus items), or empty when the group has none.
 - Linking an existing season keeps its name. Its own weeks are kept when they differ from the organization season's, and cleared (so they are inherited) when they are the same.
-- The group's coach (or an admin) can give a linked season its own weeks, or clear them to inherit again.
-- Changing an organization season's weeks changes the effective weeks of the seasons that inherit them. A season that inherits and has data outside the new weeks (focus allocations, week notes or breaks, stored sessions, events) gets its own weeks instead: the smallest range that covers both the new weeks and all its data. The admin is told how many seasons this happened to.
+- The group's coach (or an admin) can give a linked season its own weeks (it keeps the weeks it has), or clear them to inherit again. Inheriting again is allowed even when the season has data outside the inherited weeks: that data is kept but not shown, as when a season's own weeks shrink.
+- Only an admin unlinks a season from its organization season. The season keeps its effective weeks as its own.
+- Changing an organization season's weeks changes the effective weeks of the seasons that inherit them. A season that inherits and has data outside the new weeks (focus allocations, week notes or breaks, stored sessions, events) gets its own weeks instead: the smallest range that covers both the new weeks and all its data. The admin is told how many seasons this happened to. Only data the season shows before the change counts: data already outside its weeks is not brought back into view, and an event counts only for the part of it within the weeks before the change.
+- A season widened this way may be longer than the longest season that can be entered (60 weeks). It can still be saved with the weeks it has; only new or changed weeks are limited.
 - Deleting an organization season unlinks its seasons; each keeps its effective weeks as its own. No group season is deleted.
 
 ### Organization event
@@ -194,7 +196,7 @@ Rules:
 
 ### Delivery
 
-Organizations are built in three steps: first organizations, memberships, groups in organizations and the sharing limit; then organization seasons, linking group seasons and inherited weeks; then organization events in the groups' week views. Until organization seasons exist, removing a group from an organization or deleting an organization has no seasons to unlink.
+Organizations are built in three steps: first organizations, memberships, groups in organizations and the sharing limit; then organization seasons, linking group seasons and inherited weeks; then organization events in the groups' week views. Removing a group from an organization (given to its coach) or deleting an organization unlinks the groups' seasons; each keeps its effective weeks as its own.
 
 ## Season level
 
