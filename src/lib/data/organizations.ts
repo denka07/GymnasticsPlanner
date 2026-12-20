@@ -1,6 +1,19 @@
 import "server-only";
 
-import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  not,
+  or,
+  sql,
+  type AnyColumn,
+  type SQL,
+} from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { alias } from "drizzle-orm/pg-core";
 import { notFound } from "next/navigation";
@@ -258,10 +271,71 @@ async function memberRefs(organizationId: string): Promise<MemberRef[]> {
     .where(eq(memberships.organizationId, organizationId));
 }
 
+// --- Changes that must not overlap --------------------------------------------
+
+/**
+ * Locks the organization's row until the end of the batch it starts. Every
+ * batch that changes who is a member, an admin or a group's coach, or adds a
+ * share on one of its groups, starts with it: a second such batch then waits
+ * for the first to commit, and its later statements see that change (each
+ * statement reads what was committed when it began). So two admins stepping
+ * down at once cannot both pass the last-admin guard, and a member who is
+ * being removed cannot meanwhile become a coach or receive a share.
+ */
+export function lockOrganization(organizationId: string) {
+  return getDb()
+    .select({ id: organizations.id })
+    .from(organizations)
+    .where(eq(organizations.id, organizationId))
+    .for("update");
+}
+
+/** SQL that is true while the user is a member of the organization with the coach role. */
+export function isCoachIn(organizationId: string, userId: string): SQL {
+  return sql`exists (${getDb()
+    .select({ one: sql`1` })
+    .from(memberships)
+    .where(
+      and(
+        eq(memberships.organizationId, organizationId),
+        eq(memberships.userId, userId),
+        eq(memberships.isCoach, true),
+      ),
+    )})`;
+}
+
+/**
+ * SQL that is true while a share to `email` (and the user with it, if any)
+ * may be made in the organization: the same rule as isMemberRecipient in
+ * src/lib/organizations.ts. The recipient is given as values, or as the
+ * columns of the shares row being looked at.
+ */
+export function isMemberRecipientIn(
+  organizationId: string,
+  recipient: { email: string | AnyColumn; userId: string | null | AnyColumn },
+): SQL {
+  const email = sql`lower(${recipient.email})`;
+  const memberUser = alias(users, "member_user");
+  const sameEmail = eq(sql`lower(${memberUser.email})`, email);
+  const byUser =
+    recipient.userId === null ? sameEmail : or(eq(memberships.userId, recipient.userId), sameEmail)!;
+  return sql`exists (${getDb()
+    .select({ one: sql`1` })
+    .from(memberships)
+    .leftJoin(memberUser, eq(memberUser.id, memberships.userId))
+    .where(
+      and(
+        eq(memberships.organizationId, organizationId),
+        or(eq(memberships.email, email), and(isNotNull(memberships.userId), byUser)),
+      ),
+    )})`;
+}
+
 /**
  * SQL that is true while another signed-in admin than `membershipId` remains
- * in the organization. Guards the statements that could remove the last one,
- * so two admins stepping down at once cannot both succeed unnoticed.
+ * in the organization. Guards the statements that could remove the last one;
+ * with lockOrganization first, two admins stepping down at once cannot both
+ * succeed.
  */
 function anotherAdmin(organizationId: string, membershipId: string): SQL {
   const other = alias(memberships, "other_admin");
@@ -287,19 +361,38 @@ export async function updateMemberRoles(membershipId: unknown, input: unknown): 
     throw new UserError("lastAdmin");
   }
   const losesAdmin = membership.isAdmin && membership.userId !== null && !roles.isAdmin;
-  const updated = await getDb()
-    .update(memberships)
-    .set(roles)
-    .where(
-      and(
-        eq(memberships.id, membership.id),
-        losesAdmin ? anotherAdmin(membership.organizationId, membership.id) : undefined,
-      ),
-    )
-    .returning({ id: memberships.id });
+  const [, updated] = await getDb().batch([
+    lockOrganization(membership.organizationId),
+    getDb()
+      .update(memberships)
+      .set(roles)
+      .where(
+        and(
+          eq(memberships.id, membership.id),
+          losesAdmin ? anotherAdmin(membership.organizationId, membership.id) : undefined,
+        ),
+      )
+      .returning({ id: memberships.id }),
+  ]);
   if (updated.length === 0) {
     throw new UserError("lastAdmin");
   }
+}
+
+/** SQL for the shares on the group, its seasons and its sessions. */
+function sharesInGroup(groupId: string): SQL {
+  const db = getDb();
+  const seasonIds = db.select({ id: seasons.id }).from(seasons).where(eq(seasons.groupId, groupId));
+  const sessionIds = db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .innerJoin(seasons, eq(seasons.id, sessions.seasonId))
+    .where(eq(seasons.groupId, groupId));
+  return or(
+    eq(shares.groupId, groupId),
+    inArray(shares.seasonId, seasonIds),
+    inArray(shares.sessionId, sessionIds),
+  )!;
 }
 
 /**
@@ -333,8 +426,9 @@ function sharesInOrganization(organizationId: string): SQL {
 /**
  * Ends a membership: the person's groups stay in the organization without a
  * coach, and every share they received on its groups is deleted. One
- * transaction. The membership row goes first, guarded so the last admin
- * cannot go; the other statements only run when it went.
+ * transaction, which first locks the organization. The membership row goes
+ * next, guarded so the last admin cannot go; the other statements only run
+ * when it went.
  */
 async function endMembership(membership: Membership): Promise<void> {
   const db = getDb();
@@ -367,7 +461,8 @@ async function endMembership(membership: Membership): Promise<void> {
         ),
     );
   }
-  const [removed] = await db.batch([
+  const [, removed] = await db.batch([
+    lockOrganization(organizationId),
     db
       .delete(memberships)
       .where(and(eq(memberships.id, membership.id), guard))
@@ -441,21 +536,20 @@ export async function setGroupCoach(groupId: unknown, coachUserId: unknown): Pro
   const { group } = await requireOrganizationGroup(groupId);
   const coach = idInput.parse(coachUserId);
   const db = getDb();
-  const isCoach = sql`exists (${db
-    .select({ one: sql`1` })
-    .from(memberships)
-    .where(
-      and(
-        eq(memberships.organizationId, group.organizationId),
-        eq(memberships.userId, coach),
-        eq(memberships.isCoach, true),
-      ),
-    )})`;
-  const updated = await db
-    .update(groups)
-    .set({ ownerId: coach })
-    .where(and(eq(groups.id, group.id), eq(groups.organizationId, group.organizationId), isCoach))
-    .returning({ id: groups.id });
+  const [, updated] = await db.batch([
+    lockOrganization(group.organizationId),
+    db
+      .update(groups)
+      .set({ ownerId: coach })
+      .where(
+        and(
+          eq(groups.id, group.id),
+          eq(groups.organizationId, group.organizationId),
+          isCoachIn(group.organizationId, coach),
+        ),
+      )
+      .returning({ id: groups.id }),
+  ]);
   if (updated.length === 0) {
     throw new UserError("notACoach");
   }
@@ -722,32 +816,35 @@ export async function moveGroupToOrganization(
     throw new UserError("sharesChanged");
   }
   const db = getDb();
-  const update = db
-    .update(groups)
-    .set({ organizationId: move.organizationId })
-    .where(
-      and(
-        eq(groups.id, move.groupId),
-        eq(groups.ownerId, move.user.id),
-        isNull(groups.organizationId),
-      ),
-    )
-    .returning({ id: groups.id });
-  if (dropIds.length === 0) {
-    const moved = await update;
-    if (moved.length === 0) {
-      notFound();
-    }
-    return;
-  }
-  // The shares go only if the group did move, in the same transaction.
+  // The shares go only if the group did move, in the same transaction. They
+  // are found again after the organization is locked: the ones the user
+  // confirmed, and any of a member removed since.
   const movedNow = sql`exists (${db
     .select({ one: sql`1` })
     .from(groups)
     .where(and(eq(groups.id, move.groupId), eq(groups.organizationId, move.organizationId)))})`;
-  const [moved] = await db.batch([
-    update,
-    db.delete(shares).where(and(inArray(shares.id, dropIds), movedNow)),
+  const [, moved] = await db.batch([
+    lockOrganization(move.organizationId),
+    db
+      .update(groups)
+      .set({ organizationId: move.organizationId })
+      .where(
+        and(
+          eq(groups.id, move.groupId),
+          eq(groups.ownerId, move.user.id),
+          isNull(groups.organizationId),
+        ),
+      )
+      .returning({ id: groups.id }),
+    db
+      .delete(shares)
+      .where(
+        and(
+          sharesInGroup(move.groupId),
+          not(isMemberRecipientIn(move.organizationId, { email: shares.email, userId: shares.userId })),
+          movedNow,
+        ),
+      ),
   ]);
   if (moved.length === 0) {
     notFound();

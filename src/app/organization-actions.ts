@@ -133,8 +133,9 @@ export async function setGroupCoachAction(groupId: string, coachUserId: string):
 }
 
 /**
- * Removes a group from its organization. Deleted, it is gone and the user
- * goes to the organization; given to its coach, the page is refreshed.
+ * Removes a group from its organization, then goes to the organization:
+ * deleted, the group is gone, and given to its coach it is theirs alone, so
+ * an admin who is not its coach can no longer open it.
  */
 export async function removeGroupFromOrganizationAction(
   groupId: string,
@@ -145,11 +146,7 @@ export async function removeGroupFromOrganizationAction(
   if (!result.ok) {
     return result;
   }
-  if (fate === "delete") {
-    redirect(`/organizations/${organizationId}`);
-  }
-  refresh();
-  return { ok: true };
+  redirect(`/organizations/${organizationId}`);
 }
 
 export async function previewMoveToOrganizationAction(

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { asc, eq, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, not, or, sql, type SQL } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { ZodError } from "zod";
 
@@ -9,7 +9,7 @@ import { groups, seasons, sessions, shares, users, type ShareLevel, type User } 
 import { requireGroupOwner, requireSeasonOwner, requireSessionOwner } from "@/lib/access";
 import { isUuid } from "@/lib/access/levels";
 
-import { mayShareInOrganization } from "./organizations";
+import { isMemberRecipientIn, lockOrganization, mayShareInOrganization } from "./organizations";
 
 import {
   newShareInput,
@@ -149,11 +149,11 @@ export async function addShare(resourceInput: unknown, input: unknown): Promise<
     throw invalid("shareNotMember");
   }
   const column = columnOf(resource.kind);
-  await db
+  const recipient = { email: values.email, userId: existingUser?.id ?? null };
+  const upsert = db
     .insert(shares)
     .values({
-      email: values.email,
-      userId: existingUser?.id ?? null,
+      ...recipient,
       groupId: resource.kind === "group" ? resource.id : null,
       seasonId: resource.kind === "season" ? resource.id : null,
       sessionId: resource.kind === "session" ? resource.id : null,
@@ -163,7 +163,31 @@ export async function addShare(resourceInput: unknown, input: unknown): Promise<
     .onConflictDoUpdate({
       target: [shares.email, column],
       set: { level: values.level },
-    });
+    })
+    .returning({ id: shares.id });
+  if (!group?.organizationId) {
+    await upsert;
+    return;
+  }
+  // Membership is checked again after the organization is locked, so a
+  // member removed meanwhile does not keep a share.
+  const [, [share], undone] = await db.batch([
+    lockOrganization(group.organizationId),
+    upsert,
+    db
+      .delete(shares)
+      .where(
+        and(
+          eq(shares.email, values.email),
+          eq(column, resource.id),
+          not(isMemberRecipientIn(group.organizationId, recipient)),
+        ),
+      )
+      .returning({ id: shares.id }),
+  ]);
+  if (share && undone.some((s) => s.id === share.id)) {
+    throw invalid("shareNotMember");
+  }
 }
 
 /** Loads a share and checks that the current user owns its resource. */

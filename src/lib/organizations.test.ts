@@ -7,35 +7,54 @@ import {
   keepsAnAdmin,
   ownsGroup,
   sameIds,
+  shareCounts,
   type MemberRef,
 } from "./organizations";
 
 describe("ownsGroup", () => {
-  const none = new Set<string>();
+  const none = { memberOf: new Set<string>(), adminOf: new Set<string>() };
+  const member = { memberOf: new Set(["org"]), adminOf: new Set<string>() };
+  const admin = { memberOf: new Set(["org"]), adminOf: new Set(["org"]) };
+  const adminElsewhere = { memberOf: new Set(["other-org"]), adminOf: new Set(["other-org"]) };
 
   it("gives the owner of a personal group the owner's rights", () => {
     expect(ownsGroup({ ownerId: "me", organizationId: null }, "me", none)).toBe(true);
     expect(ownsGroup({ ownerId: "other", organizationId: null }, "me", none)).toBe(false);
   });
 
-  it("gives them to the coach of a group in an organization", () => {
-    expect(ownsGroup({ ownerId: "me", organizationId: "org" }, "me", none)).toBe(true);
+  it("gives them to the coach of a group in an organization while a member", () => {
+    expect(ownsGroup({ ownerId: "me", organizationId: "org" }, "me", member)).toBe(true);
+  });
+
+  it("does not give them to a coach who is no longer a member", () => {
+    expect(ownsGroup({ ownerId: "me", organizationId: "org" }, "me", none)).toBe(false);
+    expect(ownsGroup({ ownerId: "me", organizationId: "org" }, "me", adminElsewhere)).toBe(false);
   });
 
   it("gives them to every admin of the group's organization", () => {
-    const admin = new Set(["org"]);
     expect(ownsGroup({ ownerId: "coach", organizationId: "org" }, "me", admin)).toBe(true);
     expect(ownsGroup({ ownerId: null, organizationId: "org" }, "me", admin)).toBe(true);
   });
 
   it("does not give them to admins of another organization", () => {
-    const admin = new Set(["other-org"]);
-    expect(ownsGroup({ ownerId: "coach", organizationId: "org" }, "me", admin)).toBe(false);
-    expect(ownsGroup({ ownerId: "someone", organizationId: null }, "me", admin)).toBe(false);
+    expect(ownsGroup({ ownerId: "coach", organizationId: "org" }, "me", adminElsewhere)).toBe(false);
+    expect(ownsGroup({ ownerId: "someone", organizationId: null }, "me", adminElsewhere)).toBe(false);
   });
 
   it("gives nobody them through a missing coach", () => {
-    expect(ownsGroup({ ownerId: null, organizationId: "org" }, "me", none)).toBe(false);
+    expect(ownsGroup({ ownerId: null, organizationId: "org" }, "me", member)).toBe(false);
+  });
+});
+
+describe("shareCounts", () => {
+  it("always counts a share on a personal group", () => {
+    expect(shareCounts(null, new Set())).toBe(true);
+  });
+
+  it("counts a share on a group in an organization only for its members", () => {
+    expect(shareCounts("org", new Set(["org"]))).toBe(true);
+    expect(shareCounts("org", new Set(["other-org"]))).toBe(false);
+    expect(shareCounts("org", new Set())).toBe(false);
   });
 });
 

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, eq, inArray, or, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { notFound } from "next/navigation";
 import { cache } from "react";
@@ -25,7 +25,12 @@ import {
 } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { libraryAccess } from "@/lib/library";
-import { ownsGroup, type GroupOwnership } from "@/lib/organizations";
+import {
+  ownsGroup,
+  shareCounts,
+  type GroupOwnership,
+  type OrganizationRoles,
+} from "@/lib/organizations";
 
 import {
   groupScopes,
@@ -48,8 +53,29 @@ export type { AccessLevel, GroupScope, MinimumAccess } from "./levels";
  */
 
 /**
+ * The organizations the user is a member of and those they are an admin of.
+ * Admins have the owner's rights on every group in their organizations, and
+ * coaches and share recipients have rights in an organization's groups only
+ * while they are members. Cached for the duration of a request.
+ */
+const loadOrganizationRoles = cache(async (userId: string): Promise<OrganizationRoles> => {
+  if (!isUuid(userId)) {
+    return { memberOf: new Set(), adminOf: new Set() };
+  }
+  const rows = await getDb()
+    .select({ organizationId: memberships.organizationId, isAdmin: memberships.isAdmin })
+    .from(memberships)
+    .where(eq(memberships.userId, userId));
+  return {
+    memberOf: new Set(rows.map((r) => r.organizationId)),
+    adminOf: new Set(rows.filter((r) => r.isAdmin).map((r) => r.organizationId)),
+  };
+});
+
+/**
  * The shares the user has received, each with the group (and season) it lies
- * in. Cached for the duration of a request.
+ * in. A share on a group in an organization the user is not a member of
+ * gives nothing and is left out. Cached for the duration of a request.
  */
 const loadGrants = cache(async (userId: string): Promise<Grant[]> => {
   if (!isUuid(userId)) {
@@ -58,23 +84,34 @@ const loadGrants = cache(async (userId: string): Promise<Grant[]> => {
   const shareSeason = alias(seasons, "share_season");
   const shareSession = alias(sessions, "share_session");
   const sessionSeason = alias(seasons, "session_season");
-  const rows = await getDb()
-    .select({
-      level: shares.level,
-      groupId: shares.groupId,
-      seasonId: shares.seasonId,
-      sessionId: shares.sessionId,
-      seasonGroupId: shareSeason.groupId,
-      sessionSeasonId: shareSession.seasonId,
-      sessionGroupId: sessionSeason.groupId,
-    })
-    .from(shares)
-    .leftJoin(shareSeason, eq(shareSeason.id, shares.seasonId))
-    .leftJoin(shareSession, eq(shareSession.id, shares.sessionId))
-    .leftJoin(sessionSeason, eq(sessionSeason.id, shareSession.seasonId))
-    .where(eq(shares.userId, userId));
+  const [rows, { memberOf }] = await Promise.all([
+    getDb()
+      .select({
+        level: shares.level,
+        groupId: shares.groupId,
+        seasonId: shares.seasonId,
+        sessionId: shares.sessionId,
+        seasonGroupId: shareSeason.groupId,
+        sessionSeasonId: shareSession.seasonId,
+        sessionGroupId: sessionSeason.groupId,
+        organizationId: groups.organizationId,
+      })
+      .from(shares)
+      .leftJoin(shareSeason, eq(shareSeason.id, shares.seasonId))
+      .leftJoin(shareSession, eq(shareSession.id, shares.sessionId))
+      .leftJoin(sessionSeason, eq(sessionSeason.id, shareSession.seasonId))
+      .leftJoin(
+        groups,
+        eq(groups.id, sql`coalesce(${shares.groupId}, ${shareSeason.groupId}, ${sessionSeason.groupId})`),
+      )
+      .where(eq(shares.userId, userId)),
+    loadOrganizationRoles(userId),
+  ]);
   const grants: Grant[] = [];
   for (const r of rows) {
+    if (!shareCounts(r.organizationId, memberOf)) {
+      continue;
+    }
     if (r.groupId) {
       grants.push({ level: r.level, groupId: r.groupId, seasonId: null, sessionId: null });
     } else if (r.seasonId && r.seasonGroupId) {
@@ -91,27 +128,12 @@ const loadGrants = cache(async (userId: string): Promise<Grant[]> => {
   return grants;
 });
 
-/**
- * The organizations the user is an admin of: they have the owner's rights on
- * every group in them. Cached for the duration of a request.
- */
-const loadAdminOf = cache(async (userId: string): Promise<Set<string>> => {
-  if (!isUuid(userId)) {
-    return new Set();
-  }
-  const rows = await getDb()
-    .select({ organizationId: memberships.organizationId })
-    .from(memberships)
-    .where(and(eq(memberships.userId, userId), eq(memberships.isAdmin, true)));
-  return new Set(rows.map((r) => r.organizationId));
-});
-
 /** True when the user has the owner's rights on the group (owner, coach or organization admin). */
 async function owns(userId: string, group: GroupOwnership): Promise<boolean> {
-  if (group.ownerId === userId) {
-    return true;
+  if (group.organizationId === null) {
+    return group.ownerId === userId;
   }
-  return group.organizationId !== null && ownsGroup(group, userId, await loadAdminOf(userId));
+  return ownsGroup(group, userId, await loadOrganizationRoles(userId));
 }
 
 const ownership = { ownerId: groups.ownerId, organizationId: groups.organizationId };
@@ -296,7 +318,8 @@ export async function getAccessibleGroups(userId: string): Promise<AccessibleGro
   if (!isUuid(userId)) {
     return [];
   }
-  const [grants, adminOf] = await Promise.all([loadGrants(userId), loadAdminOf(userId)]);
+  const [grants, roles] = await Promise.all([loadGrants(userId), loadOrganizationRoles(userId)]);
+  const adminOf = roles.adminOf;
   const sharedIds = [...new Set(grants.map((g) => g.groupId))];
   const conditions: SQL[] = [eq(groups.ownerId, userId)];
   if (sharedIds.length > 0) {
@@ -311,7 +334,7 @@ export async function getAccessibleGroups(userId: string): Promise<AccessibleGro
     .leftJoin(users, eq(users.id, groups.ownerId))
     .where(or(...conditions))
     .orderBy(asc(groups.createdAt));
-  const owned = rows.filter((r) => ownsGroup(r.group, userId, adminOf)).map((r) => r.group.id);
+  const owned = rows.filter((r) => ownsGroup(r.group, userId, roles)).map((r) => r.group.id);
   const scopes = groupScopes(owned, grants);
   return rows.flatMap(({ group, ownerName }) => {
     const scope = scopes.get(group.id);
