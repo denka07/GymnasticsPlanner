@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   isValidIsoWeek,
   mondayToWeekInput,
+  seasonLengthAllowed,
   weekCount,
   weekInputToMonday,
 } from "./season-weeks";
@@ -65,5 +66,26 @@ describe("weekCount", () => {
 
   it("is zero when the range is reversed", () => {
     expect(weekCount("2026-12-07", "2026-08-17")).toBe(0);
+  });
+});
+
+describe("seasonLengthAllowed", () => {
+  const first = weekInputToMonday({ year: 2026, week: 1 });
+  // 2026 has 53 weeks, so week 7 of 2027 is the 60th week.
+  const sixtieth = weekInputToMonday({ year: 2027, week: 7 });
+  const sixtyFirst = weekInputToMonday({ year: 2027, week: 8 });
+
+  it("accepts up to 60 weeks", () => {
+    expect(seasonLengthAllowed(first, sixtieth)).toBe(true);
+    expect(seasonLengthAllowed(first, sixtyFirst)).toBe(false);
+  });
+
+  it("accepts a longer range that is the season's current weeks", () => {
+    expect(seasonLengthAllowed(first, sixtyFirst, { firstWeek: first, lastWeek: sixtyFirst })).toBe(true);
+  });
+
+  it("limits a longer range that differs from the current weeks", () => {
+    const longer = weekInputToMonday({ year: 2027, week: 9 });
+    expect(seasonLengthAllowed(first, longer, { firstWeek: first, lastWeek: sixtyFirst })).toBe(false);
   });
 });

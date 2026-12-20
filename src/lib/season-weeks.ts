@@ -37,3 +37,21 @@ export function mondayToWeekInput(monday: string): WeekInput {
 export function weekCount(firstMonday: string, lastMonday: string): number {
   return weeksBetween(firstMonday, lastMonday).length;
 }
+
+/**
+ * True when a season may be saved with the weeks `firstMonday` to
+ * `lastMonday`: at most MAX_SEASON_WEEKS long, or exactly the weeks it
+ * already has (`current`). A season can be widened past the limit to keep
+ * its data in view when its organization season shrinks, and must stay
+ * saveable with those weeks; only new or changed ranges are limited.
+ */
+export function seasonLengthAllowed(
+  firstMonday: string,
+  lastMonday: string,
+  current: { firstWeek: string; lastWeek: string } | null = null,
+): boolean {
+  return (
+    weekCount(firstMonday, lastMonday) <= MAX_SEASON_WEEKS ||
+    (current !== null && current.firstWeek === firstMonday && current.lastWeek === lastMonday)
+  );
+}

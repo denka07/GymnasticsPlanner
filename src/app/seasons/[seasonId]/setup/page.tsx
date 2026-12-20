@@ -8,6 +8,7 @@ import {
   deleteSeasonAction,
   updateSeasonAction,
 } from "@/app/plan-actions";
+import { SeasonLinkPanel } from "@/components/organization/season-link-panel";
 import { PageLoading, PageShell } from "@/components/page-shell";
 import { ConfirmDelete } from "@/components/plan/confirm-delete";
 import { SeasonDialog } from "@/components/plan/season-dialog";
@@ -17,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { canEdit } from "@/lib/access";
 import { listHallOptions } from "@/lib/data/halls";
+import { getSeasonLink } from "@/lib/data/organization-seasons";
 import { getSeasonPlan } from "@/lib/data/seasons";
 import { listCategories } from "@/lib/data/structure";
 import { mondayToWeekInput } from "@/lib/season-weeks";
@@ -37,10 +39,11 @@ async function SetupContent({
   params: PageProps<"/seasons/[seasonId]/setup">["params"];
 }) {
   const { seasonId } = await params;
-  const [plan, categories, halls] = await Promise.all([
+  const [plan, categories, halls, link] = await Promise.all([
     getSeasonPlan(seasonId),
     listCategories(seasonId),
     listHallOptions(),
+    getSeasonLink(seasonId),
   ]);
   // Setup is for editing; people who can only view see the season page.
   if (!canEdit(plan.access)) {
@@ -89,6 +92,9 @@ async function SetupContent({
               halls={halls}
               action={updateSeasonAction.bind(null, season.id)}
               applyHalls={applySlotHallToUpcomingAction.bind(null, season.id)}
+              weeksInheritedFrom={
+                link?.inheritsWeeks ? link.organizationSeasonName : undefined
+              }
             />
             {plan.access === "owner" && (
               <ConfirmDelete
@@ -110,6 +116,13 @@ async function SetupContent({
           <SeasonSummary season={season} trainingSlots={plan.trainingSlots} halls={halls} />
         </div>
       </section>
+
+      {link && (
+        <>
+          <Separator />
+          <SeasonLinkPanel seasonId={season.id} seasonName={season.name} link={link} />
+        </>
+      )}
 
       <Separator />
 

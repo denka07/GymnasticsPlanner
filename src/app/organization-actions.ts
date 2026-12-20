@@ -23,6 +23,16 @@ import {
   type GroupToSettle,
   type ShareToDrop,
 } from "@/lib/data/organizations";
+import {
+  addGroupsToOrganizationSeason,
+  createOrganizationSeason,
+  deleteOrganizationSeason,
+  listGroupsToLink,
+  setSeasonWeeksMode,
+  unlinkSeason,
+  updateOrganizationSeason,
+  type GroupToLink,
+} from "@/lib/data/organization-seasons";
 import { errorKey } from "@/lib/data/schemas";
 
 /*
@@ -162,4 +172,56 @@ export async function moveGroupToOrganizationAction(
   confirmedShareIds: string[],
 ): Promise<ActionResult> {
   return run(() => moveGroupToOrganization(groupId, organizationId, confirmedShareIds));
+}
+
+// --- Organization seasons ---------------------------------------------------
+
+export async function createOrganizationSeasonAction(
+  organizationId: string,
+  input: unknown,
+): Promise<ActionResult> {
+  return run(async () => {
+    await createOrganizationSeason(organizationId, input);
+  });
+}
+
+/**
+ * Renames an organization season and changes its weeks. `value` is how many
+ * inheriting seasons got their own weeks to keep their data in view.
+ */
+export async function updateOrganizationSeasonAction(
+  organizationSeasonId: string,
+  input: unknown,
+): Promise<{ ok: true; value: number } | { ok: false; error: string }> {
+  const result = await attempt(() => updateOrganizationSeason(organizationSeasonId, input));
+  if (result.ok) {
+    refresh();
+  }
+  return result;
+}
+
+export async function deleteOrganizationSeasonAction(organizationSeasonId: string): Promise<ActionResult> {
+  return run(() => deleteOrganizationSeason(organizationSeasonId));
+}
+
+export async function listGroupsToLinkAction(
+  organizationSeasonId: string,
+): Promise<{ ok: true; value: GroupToLink[] } | { ok: false; error: string }> {
+  return attempt(() => listGroupsToLink(organizationSeasonId));
+}
+
+export async function addGroupsToOrganizationSeasonAction(
+  organizationSeasonId: string,
+  choices: unknown,
+): Promise<ActionResult> {
+  return run(() => addGroupsToOrganizationSeason(organizationSeasonId, choices));
+}
+
+/** Lets a linked season inherit its organization season's weeks, or have its own. */
+export async function setSeasonWeeksModeAction(seasonId: string, mode: string): Promise<ActionResult> {
+  return run(() => setSeasonWeeksMode(seasonId, mode));
+}
+
+export async function unlinkSeasonAction(seasonId: string): Promise<ActionResult> {
+  return run(() => unlinkSeason(seasonId));
 }
