@@ -3,13 +3,15 @@ import "server-only";
 import { asc, desc, eq, inArray } from "drizzle-orm";
 
 import { getDb } from "@/db";
-import { groups, seasons, sessions, users, type Group, type Season } from "@/db/schema";
+import { groups, organizations, seasons, sessions, users, type Group, type Season } from "@/db/schema";
 import {
   canEdit,
   getAccessibleGroups,
+  getMembership,
   requireGroupAccess,
   requireGroupOwner,
   requireGroupScope,
+  requireMembership,
   type AccessLevel,
   type GroupScope,
 } from "@/lib/access";
@@ -31,8 +33,10 @@ export type GroupWithSeasons = {
   group: Group;
   /** Access to the whole group; null when only some seasons or sessions are shared. */
   access: AccessLevel | null;
+  /** True when the user is the group's owner (in an organization: its coach). */
   isMine: boolean;
-  ownerName: string;
+  /** The owner's (in an organization: the coach's) name; null for a group without a coach. */
+  ownerName: string | null;
   /** The seasons the user can open, newest first. */
   seasons: Season[];
   /** Sessions shared on their own, by date. */
@@ -41,7 +45,7 @@ export type GroupWithSeasons = {
 
 /** The parts of the groups the user can see: open seasons and sessions shared alone. */
 async function fill(
-  entries: { group: Group; scope: GroupScope; isMine: boolean; ownerName: string }[],
+  entries: { group: Group; scope: GroupScope; isMine: boolean; ownerName: string | null }[],
 ): Promise<GroupWithSeasons[]> {
   if (entries.length === 0) {
     return [];
@@ -96,31 +100,64 @@ export async function listMyGroups(): Promise<GroupWithSeasons[]> {
   return fill(await getAccessibleGroups(user.id));
 }
 
+/** The organization a group belongs to, as the group page shows it. */
+export type GroupOrganization = {
+  id: string;
+  name: string;
+  /** True when the user is an admin of the organization (manages its groups). */
+  isAdmin: boolean;
+  /** True when the user is a member of it (and so may open its page). */
+  isMember: boolean;
+};
+
 /**
- * One group with the seasons (and sessions shared alone) the user can open.
- * Calls notFound() when the user can see nothing in it.
+ * One group with the seasons (and sessions shared alone) the user can open,
+ * and the organization it belongs to. Calls notFound() when the user can see
+ * nothing in it.
  */
-export async function getGroup(groupId: string): Promise<GroupWithSeasons> {
+export async function getGroup(
+  groupId: string,
+): Promise<GroupWithSeasons & { organization: GroupOrganization | null }> {
   const { user, scope } = await requireGroupScope(groupId);
   const [row] = await getDb()
-    .select({ group: groups, ownerName: users.name })
+    .select({ group: groups, ownerName: users.name, organizationName: organizations.name })
     .from(groups)
-    .innerJoin(users, eq(users.id, groups.ownerId))
+    .leftJoin(users, eq(users.id, groups.ownerId))
+    .leftJoin(organizations, eq(organizations.id, groups.organizationId))
     .where(eq(groups.id, groupId))
     .limit(1);
   const [result] = await fill([
     { group: row.group, scope, isMine: row.group.ownerId === user.id, ownerName: row.ownerName },
   ]);
-  return result;
+  let organization: GroupOrganization | null = null;
+  if (row.group.organizationId) {
+    const membership = await getMembership(user.id, row.group.organizationId);
+    organization = {
+      id: row.group.organizationId,
+      name: row.organizationName ?? "",
+      isAdmin: membership?.isAdmin ?? false,
+      isMember: membership !== null,
+    };
+  }
+  return { ...result, organization };
 }
 
-/** Creates a group owned by the current user and returns its id. */
-export async function createGroup(input: { name: unknown }): Promise<string> {
-  const user = await requireUser();
+/**
+ * Creates a group and returns its id: owned by the current user, or, with
+ * `organizationId`, in that organization with the current user as its coach
+ * (who must have the coach role there).
+ */
+export async function createGroup(input: {
+  name: unknown;
+  organizationId?: string;
+}): Promise<string> {
+  const user = input.organizationId
+    ? (await requireMembership(input.organizationId, "coach")).user
+    : await requireUser();
   const groupName = name.parse(input.name);
   const [row] = await getDb()
     .insert(groups)
-    .values({ ownerId: user.id, name: groupName })
+    .values({ ownerId: user.id, organizationId: input.organizationId ?? null, name: groupName })
     .returning({ id: groups.id });
   return row.id;
 }
@@ -138,7 +175,10 @@ export async function renameGroup(
     .where(eq(groups.id, groupId));
 }
 
-/** Deletes the group and, by cascade, everything in it and its shares. Owner only. */
+/**
+ * Deletes the group and, by cascade, everything in it and its shares. Owner
+ * only (for a group in an organization: its coach and the organization's admins).
+ */
 export async function deleteGroup(groupId: string): Promise<void> {
   await requireGroupOwner(groupId);
   const files = await pathnamesOfGroup(groupId);

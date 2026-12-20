@@ -26,9 +26,21 @@ export type KeptLinks = {
 /** The library item an owner check needs. */
 export type LinkOwner = { id: string; scope: "global" | "personal"; ownerId: string | null };
 
-/** True when a copy into a group owned by `groupOwnerId`, made by `userId`, keeps a link to the item. */
-export function keepsLink(item: Omit<LinkOwner, "id">, userId: string, groupOwnerId: string): boolean {
-  return item.scope === "global" || item.ownerId === userId || item.ownerId === groupOwnerId;
+/**
+ * True when a copy into a group owned by `groupOwnerId` (for a group in an
+ * organization: its coach, null while it has none), made by `userId`, keeps a
+ * link to the item.
+ */
+export function keepsLink(
+  item: Omit<LinkOwner, "id">,
+  userId: string,
+  groupOwnerId: string | null,
+): boolean {
+  return (
+    item.scope === "global" ||
+    item.ownerId === userId ||
+    (groupOwnerId !== null && item.ownerId === groupOwnerId)
+  );
 }
 
 /** The parts with the links that are not kept turned into text. */

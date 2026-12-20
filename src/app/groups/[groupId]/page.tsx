@@ -9,6 +9,11 @@ import {
   renameGroupAction,
 } from "@/app/plan-actions";
 import { PageLoading, PageShell } from "@/components/page-shell";
+import {
+  ChangeCoachDialog,
+  MoveToOrganizationDialog,
+  RemoveGroupDialog,
+} from "@/components/organization/group-dialogs";
 import { ConfirmDelete } from "@/components/plan/confirm-delete";
 import { CopySeasonDialog } from "@/components/plan/copy-season-dialog";
 import { NameDialog } from "@/components/plan/name-dialog";
@@ -20,6 +25,7 @@ import { canEdit, isOwner } from "@/lib/access";
 import { formatDayMonth, weekdayOf } from "@/lib/dates";
 import { getGroup, listEditableGroups } from "@/lib/data/groups";
 import { listHallOptions } from "@/lib/data/halls";
+import { listCoaches, listMoveTargets } from "@/lib/data/organizations";
 import { mondayToWeekInput } from "@/lib/season-weeks";
 
 export default function GroupPage({ params }: PageProps<"/groups/[groupId]">) {
@@ -32,7 +38,8 @@ export default function GroupPage({ params }: PageProps<"/groups/[groupId]">) {
 
 async function GroupContent({ params }: { params: PageProps<"/groups/[groupId]">["params"] }) {
   const { groupId } = await params;
-  const { group, access, seasons, sharedSessions, isMine, ownerName } = await getGroup(groupId);
+  const { group, access, seasons, sharedSessions, isMine, ownerName, organization } =
+    await getGroup(groupId);
   const t = await getTranslations();
   // Null access means only some seasons or sessions are shared: read the rest only.
   const editable = canEdit(access);
@@ -41,16 +48,33 @@ async function GroupContent({ params }: { params: PageProps<"/groups/[groupId]">
   // Only the owner copies seasons.
   const targetGroups = owner ? await listEditableGroups() : [];
   const halls = editable ? await listHallOptions() : [];
+  // The owner of a personal group may move it into an organization they coach in.
+  const moveTargets = owner && isMine && !organization ? await listMoveTargets() : [];
+  // An organization's admins pick the group's coach.
+  const coaches = organization?.isAdmin ? await listCoaches(organization.id) : [];
+  const crumbs = organization?.isMember
+    ? [{ label: organization.name, href: `/organizations/${organization.id}` }, { label: group.name }]
+    : [{ label: group.name }];
 
   return (
-    <PageShell crumbs={[{ label: group.name }]}>
+    <PageShell crumbs={crumbs}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="grid min-w-0 gap-1">
           <h1 className="min-w-0 font-heading text-[1.75rem] leading-tight font-semibold tracking-tight break-words">
             {group.name}
           </h1>
-          {!isMine && (
-            <p className="text-muted-foreground">{t("Start.sharedBy", { name: ownerName })}</p>
+          {organization ? (
+            <p className="text-muted-foreground">
+              {t("Organizations.partOf", { name: organization.name })} ·{" "}
+              {ownerName
+                ? t("Organizations.coachLine", { name: ownerName })
+                : t("Organizations.noCoach")}
+            </p>
+          ) : (
+            !isMine &&
+            ownerName && (
+              <p className="text-muted-foreground">{t("Start.sharedBy", { name: ownerName })}</p>
+            )
           )}
         </div>
         {editable && (
@@ -69,6 +93,30 @@ async function GroupContent({ params }: { params: PageProps<"/groups/[groupId]">
               submitLabel={t("Common.save")}
               action={renameGroupAction.bind(null, group.id)}
             />
+            {moveTargets.length > 0 && (
+              <MoveToOrganizationDialog
+                groupId={group.id}
+                groupName={group.name}
+                organizations={moveTargets}
+              />
+            )}
+            {organization?.isAdmin && (
+              <ChangeCoachDialog
+                groupId={group.id}
+                groupName={group.name}
+                coaches={coaches}
+                currentCoachId={group.ownerId}
+              />
+            )}
+            {organization?.isAdmin && (
+              <RemoveGroupDialog
+                groupId={group.id}
+                groupName={group.name}
+                organizationId={organization.id}
+                organizationName={organization.name}
+                coachName={ownerName}
+              />
+            )}
             {owner && (
               <ConfirmDelete
                 trigger={

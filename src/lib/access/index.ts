@@ -9,6 +9,7 @@ import { getDb } from "@/db";
 import {
   exercises,
   groups,
+  memberships,
   seasons,
   sessions,
   shares,
@@ -18,11 +19,13 @@ import {
   users,
   type Exercise,
   type Group,
+  type Membership,
   type Station,
   type User,
 } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { libraryAccess } from "@/lib/library";
+import { ownsGroup, type GroupOwnership } from "@/lib/organizations";
 
 import {
   groupScopes,
@@ -88,6 +91,31 @@ const loadGrants = cache(async (userId: string): Promise<Grant[]> => {
   return grants;
 });
 
+/**
+ * The organizations the user is an admin of: they have the owner's rights on
+ * every group in them. Cached for the duration of a request.
+ */
+const loadAdminOf = cache(async (userId: string): Promise<Set<string>> => {
+  if (!isUuid(userId)) {
+    return new Set();
+  }
+  const rows = await getDb()
+    .select({ organizationId: memberships.organizationId })
+    .from(memberships)
+    .where(and(eq(memberships.userId, userId), eq(memberships.isAdmin, true)));
+  return new Set(rows.map((r) => r.organizationId));
+});
+
+/** True when the user has the owner's rights on the group (owner, coach or organization admin). */
+async function owns(userId: string, group: GroupOwnership): Promise<boolean> {
+  if (group.ownerId === userId) {
+    return true;
+  }
+  return group.organizationId !== null && ownsGroup(group, userId, await loadAdminOf(userId));
+}
+
+const ownership = { ownerId: groups.ownerId, organizationId: groups.organizationId };
+
 /** The user's access to the whole group (owner or a group share), or null. */
 export async function getGroupAccess(
   userId: string,
@@ -97,14 +125,14 @@ export async function getGroupAccess(
     return null;
   }
   const [row] = await getDb()
-    .select({ ownerId: groups.ownerId })
+    .select(ownership)
     .from(groups)
     .where(eq(groups.id, groupId))
     .limit(1);
   if (!row) {
     return null;
   }
-  return resolveAccess({ kind: "group", groupId }, row.ownerId === userId, await loadGrants(userId));
+  return resolveAccess({ kind: "group", groupId }, await owns(userId, row), await loadGrants(userId));
 }
 
 /**
@@ -116,14 +144,14 @@ export async function getGroupScope(userId: string, groupId: string): Promise<Gr
     return null;
   }
   const [row] = await getDb()
-    .select({ ownerId: groups.ownerId })
+    .select(ownership)
     .from(groups)
     .where(eq(groups.id, groupId))
     .limit(1);
   if (!row) {
     return null;
   }
-  const scopes = groupScopes(row.ownerId === userId ? [groupId] : [], await loadGrants(userId));
+  const scopes = groupScopes((await owns(userId, row)) ? [groupId] : [], await loadGrants(userId));
   return scopes.get(groupId) ?? null;
 }
 
@@ -136,7 +164,7 @@ export async function getSeasonAccess(
     return null;
   }
   const [row] = await getDb()
-    .select({ groupId: seasons.groupId, ownerId: groups.ownerId })
+    .select({ groupId: seasons.groupId, ...ownership })
     .from(seasons)
     .innerJoin(groups, eq(groups.id, seasons.groupId))
     .where(eq(seasons.id, seasonId))
@@ -146,7 +174,7 @@ export async function getSeasonAccess(
   }
   return resolveAccess(
     { kind: "season", groupId: row.groupId, seasonId },
-    row.ownerId === userId,
+    await owns(userId, row),
     await loadGrants(userId),
   );
 }
@@ -160,7 +188,7 @@ export async function getSessionAccess(
     return null;
   }
   const [row] = await getDb()
-    .select({ seasonId: sessions.seasonId, groupId: seasons.groupId, ownerId: groups.ownerId })
+    .select({ seasonId: sessions.seasonId, groupId: seasons.groupId, ...ownership })
     .from(sessions)
     .innerJoin(seasons, eq(seasons.id, sessions.seasonId))
     .innerJoin(groups, eq(groups.id, seasons.groupId))
@@ -171,7 +199,7 @@ export async function getSessionAccess(
   }
   return resolveAccess(
     { kind: "session", groupId: row.groupId, seasonId: row.seasonId, sessionId },
-    row.ownerId === userId,
+    await owns(userId, row),
     await loadGrants(userId),
   );
 }
@@ -229,7 +257,10 @@ export async function requireGroupScope(groupId: string): Promise<{ user: User; 
   return { user, scope };
 }
 
-/** Only the owner passes (for sharing, deleting and copying). */
+/**
+ * Only the owner passes (for sharing, deleting and copying): for a group in
+ * an organization, its coach and the organization's admins.
+ */
 export function requireGroupOwner(groupId: string): Promise<Granted> {
   return requireGroupAccess(groupId, "owner");
 }
@@ -247,37 +278,87 @@ export function requireSessionOwner(sessionId: string): Promise<Granted> {
 export type AccessibleGroup = {
   group: Group;
   scope: GroupScope;
-  /** The owner's name, for groups shared with the user. */
-  ownerName: string;
+  /**
+   * The owner's name (for a group in an organization: its coach's), or null
+   * for a group in an organization that has no coach.
+   */
+  ownerName: string | null;
+  /** True when the user is the group's owner (or, in an organization, its coach). */
   isMine: boolean;
 };
 
 /**
- * The groups the user can see something in, oldest first: their own and
- * those shared with them in whole or in part.
+ * The groups the user can see something in, oldest first: their own, those
+ * of the organizations they are an admin of, and those shared with them in
+ * whole or in part.
  */
 export async function getAccessibleGroups(userId: string): Promise<AccessibleGroup[]> {
   if (!isUuid(userId)) {
     return [];
   }
-  const grants = await loadGrants(userId);
+  const [grants, adminOf] = await Promise.all([loadGrants(userId), loadAdminOf(userId)]);
   const sharedIds = [...new Set(grants.map((g) => g.groupId))];
+  const conditions: SQL[] = [eq(groups.ownerId, userId)];
+  if (sharedIds.length > 0) {
+    conditions.push(inArray(groups.id, sharedIds));
+  }
+  if (adminOf.size > 0) {
+    conditions.push(inArray(groups.organizationId, [...adminOf]));
+  }
   const rows = await getDb()
     .select({ group: groups, ownerName: users.name })
     .from(groups)
-    .innerJoin(users, eq(users.id, groups.ownerId))
-    .where(
-      sharedIds.length > 0
-        ? or(eq(groups.ownerId, userId), inArray(groups.id, sharedIds))
-        : eq(groups.ownerId, userId),
-    )
+    .leftJoin(users, eq(users.id, groups.ownerId))
+    .where(or(...conditions))
     .orderBy(asc(groups.createdAt));
-  const owned = rows.filter((r) => r.group.ownerId === userId).map((r) => r.group.id);
+  const owned = rows.filter((r) => ownsGroup(r.group, userId, adminOf)).map((r) => r.group.id);
   const scopes = groupScopes(owned, grants);
   return rows.flatMap(({ group, ownerName }) => {
     const scope = scopes.get(group.id);
     return scope ? [{ group, scope, ownerName, isMine: group.ownerId === userId }] : [];
   });
+}
+
+// --- Organizations -------------------------------------------------------------
+
+/** The user's membership of the organization, or null. */
+export async function getMembership(
+  userId: string,
+  organizationId: string,
+): Promise<Membership | null> {
+  if (!isUuid(userId) || !isUuid(organizationId)) {
+    return null;
+  }
+  const [row] = await getDb()
+    .select()
+    .from(memberships)
+    .where(and(eq(memberships.organizationId, organizationId), eq(memberships.userId, userId)))
+    .limit(1);
+  return row ?? null;
+}
+
+type Member = { user: User; membership: Membership };
+
+/**
+ * Signs the person in if needed and returns their membership of the
+ * organization. Every member, whatever their role, passes; with `role`, only
+ * members holding it. Calls notFound() otherwise, so the response does not
+ * reveal whether the organization exists.
+ */
+export async function requireMembership(
+  organizationId: string,
+  role?: "coach" | "admin",
+): Promise<Member> {
+  const user = await requireUser();
+  const membership = await getMembership(user.id, organizationId);
+  if (
+    !membership ||
+    (role === "coach" && !membership.isCoach) ||
+    (role === "admin" && !membership.isAdmin)
+  ) {
+    notFound();
+  }
+  return { user, membership };
 }
 
 // --- Library -------------------------------------------------------------------
