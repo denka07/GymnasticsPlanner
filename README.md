@@ -58,6 +58,9 @@ The main flows have Playwright tests in `e2e/`, one spec file per flow:
 | `sharing.spec.ts` | The Dela dialog: view and edit access, removing a share, a share waiting for someone who has not signed in |
 | `review.spec.ts` | Submitting a station with some of its exercises, withdrawing, rejecting with a comment, approving; what other users see; "Gör global" and "Kopiera till mina" |
 | `start-page.spec.ts` | The week view and its navigation; the test-user switcher |
+| `organizations.spec.ts` | Creating an organization, inviting a member, a group shared only with members, removing the member and the share with them |
+| `organization-seasons.spec.ts` | An organization season: adding groups with the suggested link or new copy, changing its weeks (a season keeping its data gets its own), own weeks on the setup page, deleting it |
+| `organization-events.spec.ts` | An admin creating an organization event; the group's week page, season plan and start page showing it read-only beside the season's own events, to a help coach with a share too; a member who is not an admin unable to change it; renaming and deleting it |
 
 Install the browser once, then run them:
 
