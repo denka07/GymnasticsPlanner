@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, desc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, notInArray, sql, type SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { notFound } from "next/navigation";
 
@@ -441,17 +441,19 @@ async function dataSpans(seasonIds: string[]): Promise<Map<string, DataSpan[]>> 
  * outside the new weeks gets its own weeks instead, the smallest range
  * covering the new weeks and that data (see weeksAfterChange). Returns how
  * many seasons got their own weeks. One transaction; if the weeks were
- * changed by someone else meanwhile, nothing changes and the admin is asked
- * to look again.
+ * changed by someone else meanwhile, or a season started inheriting them
+ * after its data was checked, nothing changes and the admin is asked to
+ * look again. A save that keeps the weeks writes only the name.
  */
 export async function updateOrganizationSeason(organizationSeasonId: unknown, input: unknown): Promise<number> {
   const organizationSeason = await requireOrganizationSeasonAdmin(organizationSeasonId);
   const values = organizationSeasonInput.parse(input);
   const db = getDb();
   const id = organizationSeason.id;
-  const update = db.update(organizationSeasons).set(values).where(eq(organizationSeasons.id, id));
   if (sameWeeks(values, organizationSeason)) {
-    await update;
+    // Only the name: the weeks may have been changed by someone else since
+    // they were read, and writing the ones read would undo that.
+    await db.update(organizationSeasons).set({ name: values.name }).where(eq(organizationSeasons.id, id));
     return 0;
   }
 
@@ -465,23 +467,51 @@ export async function updateOrganizationSeason(organizationSeasonId: unknown, in
     return after.inherits ? [] : [{ id: season.id, firstWeek: after.firstWeek, lastWeek: after.lastWeek }];
   });
 
+  // Only the seasons whose data was checked follow. One that started
+  // inheriting since (switched back, or newly linked) was not checked, so the
+  // whole change stops and the admin is asked to look again.
+  const checkedIds = inheriting.map((s) => s.id);
+  const uncheckedInheriting = db
+    .select({ one: sql`1` })
+    .from(seasons)
+    .where(
+      and(
+        eq(seasons.organizationSeasonId, id),
+        eq(seasons.inheritsWeeks, true),
+        checkedIds.length > 0 ? notInArray(seasons.id, checkedIds) : undefined,
+      ),
+    );
+  const follow: BatchItem<"pg">[] =
+    checkedIds.length > 0
+      ? [
+          db
+            .update(seasons)
+            .set({ firstWeek: values.firstWeek, lastWeek: values.lastWeek })
+            .where(
+              and(
+                inArray(seasons.id, checkedIds),
+                eq(seasons.organizationSeasonId, id),
+                eq(seasons.inheritsWeeks, true),
+              ),
+            ),
+        ]
+      : [];
+
   await runBatch([
     lockOrganizationSeason(id),
     failUnless(
       id,
       sql`${organizationSeasons.firstWeek} = ${organizationSeason.firstWeek} and ${organizationSeasons.lastWeek} = ${organizationSeason.lastWeek}`,
     ),
-    update,
+    failUnless(id, sql`not exists (${uncheckedInheriting})`),
+    db.update(organizationSeasons).set(values).where(eq(organizationSeasons.id, id)),
     ...ownWeeks.map((s) =>
       db
         .update(seasons)
         .set({ firstWeek: s.firstWeek, lastWeek: s.lastWeek, inheritsWeeks: false })
         .where(and(eq(seasons.id, s.id), eq(seasons.organizationSeasonId, id), eq(seasons.inheritsWeeks, true))),
     ),
-    db
-      .update(seasons)
-      .set({ firstWeek: values.firstWeek, lastWeek: values.lastWeek })
-      .where(and(eq(seasons.organizationSeasonId, id), eq(seasons.inheritsWeeks, true))),
+    ...follow,
   ]);
   return ownWeeks.length;
 }
