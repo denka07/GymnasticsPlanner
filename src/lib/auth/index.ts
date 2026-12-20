@@ -1,12 +1,13 @@
 import "server-only";
 
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 
 import { getDb } from "@/db";
-import { shares, users, type User } from "@/db/schema";
+import { memberships, shares, users, type User } from "@/db/schema";
 
 import { DEV_USER_COOKIE, devSignInEmail, devSignInValues } from "./dev-sign-in";
 import { SIGN_IN_PATH } from "./routes";
@@ -52,9 +53,9 @@ export const getCurrentUser = cache(async (): Promise<User | null> => {
     })
     .returning();
 
-  // Shares made out to this address before the person signed in (or before
-  // their address changed to it) start working now.
-  await attachWaitingShares(row);
+  // Shares and memberships made out to this address before the person signed
+  // in (or before their address changed to it) start working now.
+  await Promise.all([attachWaitingShares(row), attachWaitingMemberships(row)]);
   return row;
 });
 
@@ -64,6 +65,31 @@ export async function attachWaitingShares(user: Pick<User, "id" | "email">): Pro
     .update(shares)
     .set({ userId: user.id })
     .where(and(eq(shares.email, user.email.toLowerCase()), isNull(shares.userId)));
+}
+
+/**
+ * Gives the user the waiting memberships made out to their email address,
+ * except in organizations they are a member of already (under an earlier
+ * address); there the invitation keeps waiting and an admin can remove it.
+ */
+export async function attachWaitingMemberships(user: Pick<User, "id" | "email">): Promise<void> {
+  const db = getDb();
+  const mine = alias(memberships, "mine");
+  await db
+    .update(memberships)
+    .set({ userId: user.id })
+    .where(
+      and(
+        eq(memberships.email, user.email.toLowerCase()),
+        isNull(memberships.userId),
+        sql`not exists (${db
+          .select({ one: sql`1` })
+          .from(mine)
+          .where(
+            and(eq(mine.organizationId, memberships.organizationId), eq(mine.userId, user.id)),
+          )})`,
+      ),
+    );
 }
 
 /** Like getCurrentUser, but sends people who are not signed in to the sign-in page. */

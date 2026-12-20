@@ -858,7 +858,7 @@ async function keptLinks(
   outline: readonly LoadedPart[],
   plans: readonly LoadedPlan[],
   userId: string,
-  groupOwnerId: string,
+  groupOwnerId: string | null,
 ): Promise<KeptLinks> {
   const stationIds = new Set<string>();
   const exerciseIds = new Set<string>();

@@ -48,23 +48,88 @@ export const eventType = pgEnum("event_type", [
   "other",
 ]);
 
+// --- Organizations -------------------------------------------------------------
+
+/**
+ * A club that several coaches belong to ("förening"). Groups belong to an
+ * organization the way repositories belong to a GitHub organization.
+ * See "Organizations" in docs/data-model.md.
+ */
+export const organizations = pgTable("organizations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  createdBy: uuid("created_by")
+    .notNull()
+    .references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+/**
+ * Makes a person a member of an organization, with the coach role, the admin
+ * role or both. Made out to an email address (stored lower-case) like a share:
+ * until that person signs in for the first time `userId` is null and the
+ * membership waits.
+ */
+export const memberships = pgTable(
+  "memberships",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    isCoach: boolean("is_coach").notNull().default(false),
+    isAdmin: boolean("is_admin").notNull().default(false),
+    invitedBy: uuid("invited_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("memberships_user_id_idx").on(t.userId),
+    index("memberships_email_idx").on(t.email),
+    unique("memberships_organization_id_email_unique").on(t.organizationId, t.email),
+    // NULLs are distinct, so waiting memberships do not collide.
+    unique("memberships_organization_id_user_id_unique").on(t.organizationId, t.userId),
+    check("memberships_role_check", sql`${t.isCoach} or ${t.isAdmin}`),
+    check("memberships_email_lower_check", sql`${t.email} = lower(${t.email})`),
+  ],
+);
+
 /**
  * A team that is coached. Dates in the tables below are stored as DATE and
  * read as `YYYY-MM-DD` strings; weeks are identified by the date of their Monday.
+ *
+ * A group is personal (no organization; `ownerId` is its owner) or belongs to
+ * an organization (`ownerId` is then its coach, and may be null while the
+ * organization has none for it).
  */
 export const groups = pgTable(
   "groups",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    ownerId: uuid("owner_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "restrict" }),
+    ownerId: uuid("owner_id").references(() => users.id, { onDelete: "restrict" }),
+    organizationId: uuid("organization_id").references(() => organizations.id, {
+      onDelete: "restrict",
+    }),
     name: text("name").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
-  (t) => [index("groups_owner_id_idx").on(t.ownerId)],
+  (t) => [
+    index("groups_owner_id_idx").on(t.ownerId),
+    index("groups_organization_id_idx").on(t.organizationId),
+    check(
+      "groups_owner_check",
+      sql`${t.organizationId} is not null or ${t.ownerId} is not null`,
+    ),
+  ],
 );
 
 /** One term for one group. `firstWeek` and `lastWeek` are Mondays. */
@@ -927,7 +992,24 @@ export const shares = pgTable(
 
 export const groupsRelations = relations(groups, ({ one, many }) => ({
   owner: one(users, { fields: [groups.ownerId], references: [users.id] }),
+  organization: one(organizations, {
+    fields: [groups.organizationId],
+    references: [organizations.id],
+  }),
   seasons: many(seasons),
+}));
+
+export const organizationsRelations = relations(organizations, ({ many }) => ({
+  memberships: many(memberships),
+  groups: many(groups),
+}));
+
+export const membershipsRelations = relations(memberships, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [memberships.organizationId],
+    references: [organizations.id],
+  }),
+  user: one(users, { fields: [memberships.userId], references: [users.id] }),
 }));
 
 export const seasonsRelations = relations(seasons, ({ one, many }) => ({
@@ -1016,6 +1098,8 @@ export const activitiesRelations = relations(activities, ({ one }) => ({
   }),
 }));
 
+export type Organization = typeof organizations.$inferSelect;
+export type Membership = typeof memberships.$inferSelect;
 export type Group = typeof groups.$inferSelect;
 export type NewGroup = typeof groups.$inferInsert;
 export type Season = typeof seasons.$inferSelect;

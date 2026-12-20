@@ -5,9 +5,11 @@ import { notFound } from "next/navigation";
 import { ZodError } from "zod";
 
 import { getDb } from "@/db";
-import { seasons, sessions, shares, users, type ShareLevel, type User } from "@/db/schema";
+import { groups, seasons, sessions, shares, users, type ShareLevel, type User } from "@/db/schema";
 import { requireGroupOwner, requireSeasonOwner, requireSessionOwner } from "@/lib/access";
 import { isUuid } from "@/lib/access/levels";
+
+import { mayShareInOrganization } from "./organizations";
 
 import {
   newShareInput,
@@ -36,7 +38,8 @@ export type ShareEntry = {
 type Chain = { groupId: string; seasonId: string | null; sessionId: string | null };
 
 /**
- * Checks that the current user owns the resource (only the owner shares) and
+ * Checks that the current user owns the resource (only the owner shares; for
+ * a group in an organization, its coach and the organization's admins) and
  * returns where it sits. Calls notFound() otherwise.
  */
 async function requireOwnedChain(resource: ShareResource): Promise<{ chain: Chain; owner: User }> {
@@ -115,12 +118,13 @@ export async function listShares(input: unknown): Promise<ShareEntry[]> {
  * Gives the person with this email access to the resource, or changes the
  * level of their existing share on it. Owner only. If the address already
  * belongs to a user the share works at once; otherwise it waits until they
- * first sign in with it.
+ * first sign in with it. A group in an organization, and everything in it,
+ * is shared only with the organization's members (invited ones included).
  */
 export async function addShare(resourceInput: unknown, input: unknown): Promise<void> {
   const resource = shareResourceInput.parse(resourceInput);
   const values = newShareInput.parse(input);
-  const { owner } = await requireOwnedChain(resource);
+  const { chain, owner } = await requireOwnedChain(resource);
   if (values.email === owner.email.toLowerCase()) {
     throw invalid("shareSelf");
   }
@@ -130,6 +134,20 @@ export async function addShare(resourceInput: unknown, input: unknown): Promise<
     .from(users)
     .where(eq(sql`lower(${users.email})`, values.email))
     .limit(1);
+  const [group] = await db
+    .select({ organizationId: groups.organizationId })
+    .from(groups)
+    .where(eq(groups.id, chain.groupId))
+    .limit(1);
+  if (
+    group?.organizationId &&
+    !(await mayShareInOrganization(group.organizationId, {
+      email: values.email,
+      userId: existingUser?.id ?? null,
+    }))
+  ) {
+    throw invalid("shareNotMember");
+  }
   const column = columnOf(resource.kind);
   await db
     .insert(shares)

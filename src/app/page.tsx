@@ -3,11 +3,13 @@ import { getTranslations } from "next-intl/server";
 import Link from "next/link";
 import { Suspense } from "react";
 
+import { createOrganizationAction } from "@/app/organization-actions";
 import { createGroupAction } from "@/app/plan-actions";
 import { GoogleSignInButton } from "@/components/auth/google-sign-in-button";
 import { PageShell } from "@/components/page-shell";
 import { WeekView } from "@/components/start/week-view";
 import { NameDialog } from "@/components/plan/name-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -18,6 +20,7 @@ import {
 } from "@/components/ui/card";
 import { getCurrentUser } from "@/lib/auth";
 import { listMyGroups, type GroupWithSeasons } from "@/lib/data/groups";
+import { listMyOrganizations, type MyOrganization } from "@/lib/data/organizations";
 import { getStartWeek } from "@/lib/data/start-week";
 import { formatDayMonth, weekdayOf } from "@/lib/dates";
 
@@ -46,9 +49,18 @@ async function StartPage({
 
 async function GroupsOverview({ weekParam }: { weekParam: string | string[] | undefined }) {
   const t = await getTranslations();
-  const [all, week] = await Promise.all([listMyGroups(), getStartWeek(weekParam)]);
-  const groups = all.filter((g) => g.isMine);
-  const shared = all.filter((g) => !g.isMine);
+  const [all, week, organizations] = await Promise.all([
+    listMyGroups(),
+    getStartWeek(weekParam),
+    listMyOrganizations(),
+  ]);
+  const memberOf = new Set(organizations.map((o) => o.id));
+  const personal = (g: GroupWithSeasons) => g.group.organizationId === null;
+  const inMyOrganization = (g: GroupWithSeasons) =>
+    g.group.organizationId !== null && memberOf.has(g.group.organizationId);
+  const groups = all.filter((g) => personal(g) && g.isMine);
+  // Others' personal groups, and groups of organizations the user is not in.
+  const shared = all.filter((g) => !(personal(g) && g.isMine) && !inMyOrganization(g));
 
   return (
     <PageShell crumbs={[]}>
@@ -88,6 +100,11 @@ async function GroupsOverview({ weekParam }: { weekParam: string | string[] | un
         </ul>
       )}
 
+      <OrganizationsSection
+        organizations={organizations}
+        groups={all.filter(inMyOrganization)}
+      />
+
       {shared.length > 0 && (
         <section aria-labelledby="shared-heading" className="grid gap-3">
           <h2 id="shared-heading" className="font-heading text-xl font-semibold">
@@ -104,6 +121,76 @@ async function GroupsOverview({ weekParam }: { weekParam: string | string[] | un
   );
 }
 
+/**
+ * The user's organizations, each with the groups the user can see in it, and
+ * "Ny förening".
+ */
+async function OrganizationsSection({
+  organizations,
+  groups,
+}: {
+  organizations: MyOrganization[];
+  groups: GroupWithSeasons[];
+}) {
+  const t = await getTranslations();
+  return (
+    <section aria-labelledby="organizations-heading" className="grid gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="organizations-heading" className="font-heading text-xl font-semibold">
+          {t("Organizations.heading")}
+        </h2>
+        <NameDialog
+          trigger={
+            <Button variant="outline">
+              <PlusIcon data-icon="inline-start" />
+              {t("Organizations.newOrganization")}
+            </Button>
+          }
+          title={t("Organizations.createTitle")}
+          label={t("Organizations.nameLabel")}
+          placeholder={t("Organizations.namePlaceholder")}
+          submitLabel={t("Common.create")}
+          action={createOrganizationAction}
+        />
+      </div>
+      {organizations.length === 0 ? (
+        <p className="text-muted-foreground">{t("Organizations.intro")}</p>
+      ) : (
+        organizations.map((organization) => {
+          const own = groups.filter((g) => g.group.organizationId === organization.id);
+          const headingId = `organization-${organization.id}`;
+          return (
+            <section key={organization.id} aria-labelledby={headingId} className="grid gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 id={headingId} className="font-heading text-lg font-semibold">
+                  <Link href={`/organizations/${organization.id}`} className="hover:underline">
+                    {organization.name}
+                  </Link>
+                </h3>
+                {organization.isCoach && (
+                  <Badge variant="outline">{t("Organizations.roles.coach")}</Badge>
+                )}
+                {organization.isAdmin && (
+                  <Badge variant="outline">{t("Organizations.roles.admin")}</Badge>
+                )}
+              </div>
+              {own.length === 0 ? (
+                <p className="text-muted-foreground">{t("Organizations.noGroups")}</p>
+              ) : (
+                <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {own.map((entry) => (
+                    <GroupCard key={entry.group.id} entry={entry} />
+                  ))}
+                </ul>
+              )}
+            </section>
+          );
+        })
+      )}
+    </section>
+  );
+}
+
 /** A group with the seasons, and sessions shared on their own, the user can open. */
 async function GroupCard({ entry }: { entry: GroupWithSeasons }) {
   const t = await getTranslations();
@@ -117,8 +204,17 @@ async function GroupCard({ entry }: { entry: GroupWithSeasons }) {
               {group.name}
             </Link>
           </CardTitle>
-          {!entry.isMine && (
-            <CardDescription>{t("Start.sharedBy", { name: entry.ownerName })}</CardDescription>
+          {group.organizationId !== null ? (
+            <CardDescription>
+              {entry.ownerName
+                ? t("Start.coachedBy", { name: entry.ownerName })
+                : t("Start.noCoach")}
+            </CardDescription>
+          ) : (
+            !entry.isMine &&
+            entry.ownerName && (
+              <CardDescription>{t("Start.sharedBy", { name: entry.ownerName })}</CardDescription>
+            )
           )}
         </CardHeader>
         <CardContent>

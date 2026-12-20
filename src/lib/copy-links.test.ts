@@ -15,6 +15,12 @@ describe("keepsLink", () => {
     expect(keepsLink({ scope: "personal", ownerId: "someone" }, "me", "owner")).toBe(false);
     expect(keepsLink({ scope: "personal", ownerId: "someone" }, "me", "me")).toBe(false);
   });
+
+  it("keeps only global and own items in an organization group without a coach", () => {
+    expect(keepsLink({ scope: "global", ownerId: null }, "me", null)).toBe(true);
+    expect(keepsLink({ scope: "personal", ownerId: "me" }, "me", null)).toBe(true);
+    expect(keepsLink({ scope: "personal", ownerId: "someone" }, "me", null)).toBe(false);
+  });
 });
 
 const station = { id: "s1", name: "Bakvänd trampett" };

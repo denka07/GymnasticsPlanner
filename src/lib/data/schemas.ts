@@ -536,3 +536,28 @@ export const newShareInput = z.object({
   email: shareEmail,
   level: shareLevelInput,
 });
+
+// --- Organizations --------------------------------------------------------
+
+/** A member's roles: coach, admin or both. */
+export const organizationRolesInput = z
+  .object({
+    isCoach: z.boolean({ error: "invalid" }),
+    isAdmin: z.boolean({ error: "invalid" }),
+  })
+  .refine((roles) => roles.isCoach || roles.isAdmin, { error: "roleRequired" });
+
+/** An invitation: the person's Google address and their roles. */
+export const invitationInput = z
+  .object({
+    email: shareEmail,
+    isCoach: z.boolean({ error: "invalid" }),
+    isAdmin: z.boolean({ error: "invalid" }),
+  })
+  .refine((roles) => roles.isCoach || roles.isAdmin, { error: "roleRequired" });
+
+/** What happens to a group leaving its organization: deleted, or given to its coach. */
+export const groupFateInput = z.enum(["delete", "give"], { error: "invalid" });
+
+/** The choice per group, by group id, when an organization is deleted. */
+export const groupFatesInput = z.record(id, groupFateInput, { error: "invalid" });

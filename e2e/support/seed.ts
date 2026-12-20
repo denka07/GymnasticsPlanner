@@ -200,7 +200,14 @@ export async function seedGroupShare(
     .where(eq(schema.groups.id, groupId));
   await db()
     .insert(schema.shares)
-    .values({ email: devEmail(user), userId: await devUserId(user), groupId, level, createdBy: group.ownerId });
+    .values({
+      email: devEmail(user),
+      userId: await devUserId(user),
+      groupId,
+      level,
+      // Seeded groups are personal, so they always have an owner.
+      createdBy: group.ownerId!,
+    });
 }
 
 /** A personal exercise of the given test user. */
