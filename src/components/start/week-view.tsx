@@ -201,8 +201,8 @@ async function EventCard({
         </Link>
       </h4>
       {event.organization ? (
-        <span className="flex items-center gap-1.5 break-words font-medium">
-          <Building2Icon aria-hidden className="size-4 shrink-0" />
+        <span className="break-words font-medium">
+          <Building2Icon aria-hidden className="mr-1.5 inline size-4 align-[-0.125em]" />
           {t("Events.organizationBadge", { name: event.organization.name })}
         </span>
       ) : (

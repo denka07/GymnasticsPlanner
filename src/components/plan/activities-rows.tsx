@@ -209,8 +209,8 @@ function EventStrip({
   const className = cn(
     STRIP_CLASS,
     TYPE_CLASS[event.type],
-    // An organization event is outlined, so it stands apart from the season's own.
-    organization && "outline-2 -outline-offset-4 outline-current outline-dashed",
+    // An organization event has a dashed border, so it stands apart from the season's own.
+    organization && "border-2 border-dashed border-current",
   );
   const label = truncateLabel(event.name);
 
