@@ -1,5 +1,5 @@
-// Removes data left by the browser tests: groups, stations, exercises, halls
-// and equipment whose names start with an E2E prefix. Used by the tests'
+// Removes data left by the browser tests: groups, organizations, stations,
+// exercises, halls and equipment whose names start with an E2E prefix. Used by the tests'
 // set-up and teardown and by `npm run test:e2e:clean` (e2e/clean.mjs).
 //
 // It only ever deletes rows whose name starts with the given prefix, and it
@@ -53,8 +53,12 @@ export async function cleanE2eData(prefix = E2E_PREFIX) {
   // Groups first: deleting one removes its seasons, sessions, activities and
   // shares, so no activity still points at the library items below.
   // Halls before equipment: equipment fixed in a hall cannot be deleted.
-  const [groups, stations, exercises, hallImages, halls, images, equipment] = await sql.transaction([
+  // Organizations after groups: one that still has a group is left alone.
+  const [groups, organizations, stations, exercises, hallImages, halls, images, equipment] = await sql.transaction([
     sql`delete from groups where name like ${pattern} returning id`,
+    sql`delete from organizations where name like ${pattern}
+          and not exists (select 1 from groups g where g.organization_id = organizations.id)
+        returning id`,
     sql`delete from stations where name like ${pattern} returning id`,
     sql`delete from exercises where name like ${pattern} returning id`,
     sql`select f.image_pathname as pathname from hall_features f
@@ -83,6 +87,7 @@ export async function cleanE2eData(prefix = E2E_PREFIX) {
     files: removedFiles,
     images: removedImages,
     groups: groups.length,
+    organizations: organizations.length,
     stations: stations.length,
     exercises: exercises.length,
     halls: halls.length,
