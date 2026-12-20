@@ -1,6 +1,7 @@
 import "server-only";
 
-import { asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, not } from "drizzle-orm";
+import { notFound } from "next/navigation";
 
 import { getDb } from "@/db";
 import { groups, organizations, seasons, sessions, users, type Group, type Season } from "@/db/schema";
@@ -19,6 +20,7 @@ import { canOpenSeason } from "@/lib/access/levels";
 import { requireUser } from "@/lib/auth";
 
 import { pathnamesOfGroup, releaseBlobs } from "./attachment-files";
+import { isCoachIn, lockOrganization } from "./organizations";
 import { name } from "./schemas";
 
 /** A session shared on its own, without access to its season. */
@@ -151,15 +153,34 @@ export async function createGroup(input: {
   name: unknown;
   organizationId?: string;
 }): Promise<string> {
-  const user = input.organizationId
-    ? (await requireMembership(input.organizationId, "coach")).user
+  const organizationId = input.organizationId;
+  const user = organizationId
+    ? (await requireMembership(organizationId, "coach")).user
     : await requireUser();
   const groupName = name.parse(input.name);
-  const [row] = await getDb()
-    .insert(groups)
-    .values({ ownerId: user.id, organizationId: input.organizationId ?? null, name: groupName })
-    .returning({ id: groups.id });
-  return row.id;
+  const db = getDb();
+  if (!organizationId) {
+    const [row] = await db
+      .insert(groups)
+      .values({ ownerId: user.id, name: groupName })
+      .returning({ id: groups.id });
+    return row.id;
+  }
+  // The coach role is checked again after the organization is locked, so a
+  // member removed meanwhile does not end up coaching the new group.
+  const id = crypto.randomUUID();
+  const [, , undone] = await db.batch([
+    lockOrganization(organizationId),
+    db.insert(groups).values({ id, ownerId: user.id, organizationId, name: groupName }),
+    db
+      .delete(groups)
+      .where(and(eq(groups.id, id), not(isCoachIn(organizationId, user.id))))
+      .returning({ id: groups.id }),
+  ]);
+  if (undone.length > 0) {
+    notFound();
+  }
+  return id;
 }
 
 /** Renames a group. Needs edit access to the whole group. */

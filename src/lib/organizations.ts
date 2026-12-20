@@ -18,20 +18,38 @@ export type MemberRef = {
 /** Where a group belongs, as the access rules see it. */
 export type GroupOwnership = { ownerId: string | null; organizationId: string | null };
 
+/** The organizations a user is a member of, and those they are an admin of. */
+export type OrganizationRoles = {
+  memberOf: ReadonlySet<string>;
+  adminOf: ReadonlySet<string>;
+};
+
 /**
  * True when the user has the owner's rights on the group: the owner of a
  * personal group, or for a group in an organization its coach and every
- * admin of that organization.
+ * admin of that organization. A coach who is no longer a member has none,
+ * even if the group still names them.
  */
-export function ownsGroup(
-  group: GroupOwnership,
-  userId: string,
-  adminOf: ReadonlySet<string>,
-): boolean {
-  if (group.ownerId !== null && group.ownerId === userId) {
-    return true;
+export function ownsGroup(group: GroupOwnership, userId: string, roles: OrganizationRoles): boolean {
+  if (group.organizationId === null) {
+    return group.ownerId !== null && group.ownerId === userId;
   }
-  return group.organizationId !== null && adminOf.has(group.organizationId);
+  return (
+    roles.adminOf.has(group.organizationId) ||
+    (group.ownerId === userId && roles.memberOf.has(group.organizationId))
+  );
+}
+
+/**
+ * True when a share the user received on a group counts: always for a
+ * personal group, and for a group in an organization only while the user is
+ * a member of it.
+ */
+export function shareCounts(
+  organizationId: string | null,
+  memberOf: ReadonlySet<string>,
+): boolean {
+  return organizationId === null || memberOf.has(organizationId);
 }
 
 /** True when the roles hold at least one role. */
